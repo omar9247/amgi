@@ -20,6 +20,13 @@ public struct WidgetSnapshot: Codable, Sendable {
     /// Optional so pre-forecast snapshot files still decode after an update.
     public var forecast: Forecast? = nil
 
+    // Overall module/deck mastery counts (optional for backward compatibility)
+    public var totalCards: Int? = nil
+    public var matureCards: Int? = nil
+    public var youngCards: Int? = nil
+    public var learningCards: Int? = nil
+    public var unseenCards: Int? = nil
+
     public init(
         deckId: Int64,
         deckName: String,
@@ -30,7 +37,12 @@ public struct WidgetSnapshot: Codable, Sendable {
         streak: Int,
         lastSevenDays: [Int],
         snapshotDate: Date,
-        forecast: Forecast? = nil
+        forecast: Forecast? = nil,
+        totalCards: Int? = nil,
+        matureCards: Int? = nil,
+        youngCards: Int? = nil,
+        learningCards: Int? = nil,
+        unseenCards: Int? = nil
     ) {
         self.deckId = deckId
         self.deckName = deckName
@@ -42,9 +54,48 @@ public struct WidgetSnapshot: Codable, Sendable {
         self.lastSevenDays = lastSevenDays
         self.snapshotDate = snapshotDate
         self.forecast = forecast
+        self.totalCards = totalCards
+        self.matureCards = matureCards
+        self.youngCards = youngCards
+        self.learningCards = learningCards
+        self.unseenCards = unseenCards
     }
 
     public var totalDue: Int { newCount + learnCount + reviewCount }
+    public var todayTotal: Int { reviewedToday + totalDue }
+
+    /// Fraction of today's workload completed (`reviewedToday / (reviewedToday + totalDue)`).
+    public var todayProgressFraction: Double {
+        let total = todayTotal
+        guard total > 0 else { return 0 }
+        return min(1.0, Double(reviewedToday) / Double(total))
+    }
+
+    /// Learned cards (mature + young) within the module or collection.
+    public var learnedCardsCount: Int {
+        (matureCards ?? 0) + (youngCards ?? 0)
+    }
+
+    public var hasMasteryData: Bool {
+        (totalCards ?? 0) > 0
+    }
+
+    /// Overall deck mastery fraction (`(mature + young) / totalCards`).
+    public var masteryFraction: Double {
+        guard let total = totalCards, total > 0 else { return 0 }
+        return min(1.0, Double(learnedCardsCount) / Double(total))
+    }
+
+    public var matureFraction: Double {
+        guard let total = totalCards, total > 0 else { return 0 }
+        return min(1.0, Double(matureCards ?? 0) / Double(total))
+    }
+
+    /// Short display title (leaf module name if nested `Parent::Child`).
+    public var displayModuleName: String {
+        if deckId == 0 { return "All Cards" }
+        return deckName.components(separatedBy: "::").last ?? deckName
+    }
 
     /// Precomputed per-Anki-day due counts. While the app is closed the
     /// collection cannot change, so the future is fully known at write time;
@@ -93,14 +144,19 @@ public struct WidgetSnapshot: Codable, Sendable {
     public static var placeholder: WidgetSnapshot {
         WidgetSnapshot(
             deckId: 0,
-            deckName: "All Decks",
+            deckName: "All Cards",
             newCount: 5,
             learnCount: 8,
             reviewCount: 22,
             reviewedToday: 18,
             streak: 7,
             lastSevenDays: [20, 15, 22, 18, 25, 12, 8],
-            snapshotDate: Date()
+            snapshotDate: Date(),
+            totalCards: 420,
+            matureCards: 240,
+            youngCards: 64,
+            learningCards: 26,
+            unseenCards: 90
         )
     }
 }

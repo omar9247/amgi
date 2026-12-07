@@ -7,10 +7,12 @@
 
 import SwiftUI
 import Theme
+import AppCore
 
 struct StreakLabel: View {
     @Environment(\.palette) private var palette
     let days: Int
+    var compact: Bool = false
 
     var body: some View {
         if days > 0 {
@@ -18,7 +20,7 @@ struct StreakLabel: View {
                 Image(systemName: "flame.fill")
                     .amgiFont(size: 12, weight: .bold, relativeTo: .footnote)
                     .accessibilityHidden(true)
-                Text("\(days) day streak")
+                Text(compact ? "\(days)" : "\(days) day streak")
                     .amgiFont(.captionBold, .monospacedDigits)
             }
             .foregroundStyle(palette.warning)
@@ -32,6 +34,7 @@ struct DueHero: View {
     @Environment(\.palette) private var palette
     let totalDue: Int
     var axis: Axis = .vertical
+    var size: CGFloat = 52
 
     var body: some View {
         let layout = axis == .vertical
@@ -40,16 +43,85 @@ struct DueHero: View {
 
         layout {
             Text("\(totalDue)")
-                .amgiFont(size: 52, weight: .semibold, tracking: -1.2, relativeTo: .largeTitle)
+                .amgiFont(size: size, weight: .semibold, tracking: -1.2, relativeTo: .largeTitle)
                 .monospacedDigit()
                 .foregroundStyle(palette.textPrimary)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.55)
                 .lineLimit(1)
             Text("cards due")
                 .amgiFont(.caption)
                 .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct TodayProgressRing: View {
+    @Environment(\.palette) private var palette
+    let fraction: Double
+    var diameter: CGFloat = 48
+    var lineWidth: CGFloat = 5.5
+
+    private var clamped: Double { min(max(fraction, 0), 1) }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(palette.separator, lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: clamped > 0 ? max(0.04, clamped) : 0)
+                .stroke(palette.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(Int((clamped * 100).rounded()))%")
+                .amgiFont(size: diameter * 0.25, weight: .semibold, tracking: -0.2, relativeTo: .caption2)
+                .monospacedDigit()
+                .foregroundStyle(palette.textPrimary)
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Today's progress \(Int((clamped * 100).rounded())) percent")
+    }
+}
+
+struct MasteryPill: View {
+    @Environment(\.palette) private var palette
+    let snapshot: WidgetSnapshot
+
+    var body: some View {
+        if snapshot.hasMasteryData {
+            HStack(spacing: AmgiSpacing.xs) {
+                Circle()
+                    .fill(palette.cardStateMature)
+                    .frame(width: 6, height: 6)
+                Text("Mastery \(Int((snapshot.masteryFraction * 100).rounded()))%")
+                    .amgiFont(.micro, .monospacedDigits)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+struct LinearProgressBar: View {
+    @Environment(\.palette) private var palette
+    let fraction: Double
+    var tint: Color? = nil
+    var height: CGFloat = 6
+
+    private var clamped: Double { min(max(fraction, 0), 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(palette.separator)
+                Capsule()
+                    .fill(tint ?? palette.accent)
+                    .frame(width: clamped > 0 ? max(height, geo.size.width * clamped) : 0)
+            }
+        }
+        .frame(height: height)
     }
 }
 

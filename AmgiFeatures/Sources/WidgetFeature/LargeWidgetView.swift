@@ -15,16 +15,24 @@ struct LargeWidgetView: View {
     let snapshot: WidgetSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AmgiSpacing.md) {
-            DeckHeader(deckName: snapshot.deckName, streak: snapshot.streak)
-            DueHero(totalDue: snapshot.totalDue, axis: .horizontal)
-            TodayProgress(reviewedToday: snapshot.reviewedToday, totalDue: snapshot.totalDue)
+        VStack(alignment: .leading, spacing: AmgiSpacing.sm + 2) {
+            DeckHeader(deckName: snapshot.deckName == "All Decks" ? "All Cards" : snapshot.deckName, streak: snapshot.streak)
+            DueHero(totalDue: snapshot.totalDue, axis: .horizontal, size: 46)
+            TodayProgress(
+                reviewedToday: snapshot.reviewedToday,
+                totalDue: snapshot.totalDue,
+                fraction: snapshot.todayProgressFraction
+            )
             WidgetSeparator()
             CountBreakdown(
                 newCount: snapshot.newCount,
                 learnCount: snapshot.learnCount,
                 reviewCount: snapshot.reviewCount
             )
+            if snapshot.hasMasteryData {
+                WidgetSeparator()
+                MasteryBreakdown(snapshot: snapshot)
+            }
             WidgetSeparator()
             WeekChart(counts: snapshot.lastSevenDays, endingOn: snapshot.snapshotDate)
         }
@@ -58,22 +66,58 @@ private struct TodayProgress: View {
     @Environment(\.palette) private var palette
     let reviewedToday: Int
     let totalDue: Int
-
-    private var fraction: Double {
-        let total = reviewedToday + totalDue
-        guard total > 0 else { return 0 }
-        return min(1.0, Double(reviewedToday) / Double(total))
-    }
+    let fraction: Double
 
     var body: some View {
         VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
-            Gauge(value: fraction) { EmptyView() }
-                .gaugeStyle(.linearCapacity)
-                .tint(palette.accent)
+            LinearProgressBar(fraction: fraction, height: 7)
                 .accessibilityHidden(true)
-            Text("\(reviewedToday) reviewed today · \(totalDue) remaining")
-                .amgiFont(.micro, .monospacedDigits)
-                .foregroundStyle(palette.textTertiary)
+            HStack {
+                Text("\(reviewedToday) reviewed today · \(totalDue) remaining")
+                    .amgiFont(.micro, .monospacedDigits)
+                    .foregroundStyle(palette.textTertiary)
+                Spacer()
+                Text("\(Int((fraction * 100).rounded()))%")
+                    .amgiFont(.micro, .monospacedDigits)
+                    .foregroundStyle(palette.accent)
+            }
+        }
+    }
+}
+
+private struct MasteryBreakdown: View {
+    @Environment(\.palette) private var palette
+    let snapshot: WidgetSnapshot
+
+    private var total: CGFloat { CGFloat(max(1, snapshot.totalCards ?? 1)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
+            HStack {
+                Text("MODULE MASTERY")
+                    .amgiFont(size: 11, weight: .medium, tracking: 1.4, relativeTo: .caption2)
+                    .foregroundStyle(palette.textTertiary)
+                Spacer()
+                Text("\(Int((snapshot.masteryFraction * 100).rounded()))% learned · \(snapshot.learnedCardsCount)/\(snapshot.totalCards ?? 0)")
+                    .amgiFont(.micro, .monospacedDigits)
+                    .foregroundStyle(palette.textSecondary)
+            }
+
+            GeometryReader { geo in
+                let matureW = geo.size.width * CGFloat(snapshot.matureCards ?? 0) / total
+                let youngW = geo.size.width * CGFloat(snapshot.youngCards ?? 0) / total
+                let learningW = geo.size.width * CGFloat(snapshot.learningCards ?? 0) / total
+                let unseenW = max(0, geo.size.width - matureW - youngW - learningW)
+
+                HStack(spacing: 1) {
+                    if matureW > 0 { Rectangle().fill(palette.cardStateMature).frame(width: matureW) }
+                    if youngW > 0 { Rectangle().fill(palette.cardStateReview).frame(width: youngW) }
+                    if learningW > 0 { Rectangle().fill(palette.cardStateLearning).frame(width: learningW) }
+                    if unseenW > 0 { Rectangle().fill(palette.separator).frame(width: unseenW) }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 6)
         }
     }
 }
@@ -106,7 +150,7 @@ private struct CountBreakdown: View {
     private func column(color: Color, label: String, count: Int) -> some View {
         VStack(spacing: AmgiSpacing.xxs) {
             Text("\(count)")
-                .amgiFont(size: 22, weight: .semibold, tracking: -0.3, relativeTo: .title2)
+                .amgiFont(size: 20, weight: .semibold, tracking: -0.3, relativeTo: .title2)
                 .monospacedDigit()
                 .foregroundStyle(color)
             Text(label)
@@ -120,16 +164,13 @@ private struct CountBreakdown: View {
 
 private struct WeekChart: View {
     @Environment(\.palette) private var palette
-    /// Oldest first; the last element is the day `endingOn` falls in.
     let counts: [Int]
     let endingOn: Date
 
     private var chartMax: Int { counts.max() ?? 0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AmgiSpacing.sm) {
-            // Cased in the literal, not via `.textCase(.uppercase)`, so a
-            // translation can choose its own casing.
+        VStack(alignment: .leading, spacing: AmgiSpacing.xs + 2) {
             Text("LAST 7 DAYS")
                 .amgiFont(size: 11, weight: .medium, tracking: 1.5, relativeTo: .caption2)
                 .foregroundStyle(palette.textTertiary)
@@ -180,9 +221,6 @@ private struct WeekChart: View {
 }
 
 #if DEBUG
-
-// See the note on SmallWidgetView's preview for why this uses a hand-set frame
-// instead of any WidgetKit preview API.
 #Preview {
     WidgetPreviewFrame(width: 364, height: 382) {
         LargeWidgetView(snapshot: .placeholder)

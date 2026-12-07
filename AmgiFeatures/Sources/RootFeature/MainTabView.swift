@@ -30,6 +30,7 @@ import SyncFeature
 /// got nothing for it: its root has no data load at all.
 struct MainTabView: View {
     let refreshID: UUID
+    let openStudyTrigger: UUID
     let showReaderTab: Bool
     var isGlobalShortcutsEnabled: Bool = true
     let onImport: () -> Void
@@ -103,6 +104,9 @@ struct MainTabView: View {
             AddNoteView(preselectedDeckId: nil) {
                 showAddNoteSheet = false
             }
+        }
+        .onChange(of: openStudyTrigger) { _, _ in
+            selection = .study
         }
         .background {
             ZStack {

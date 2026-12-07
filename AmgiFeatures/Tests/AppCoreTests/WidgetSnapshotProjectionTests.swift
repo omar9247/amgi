@@ -155,5 +155,32 @@ import Testing
         let snap = try decoder.decode(WidgetSnapshot.self, from: Data(json.utf8))
         #expect(snap.forecast == nil)
         #expect(snap.reviewCount == 20)
+        #expect(snap.hasMasteryData == false)
+    }
+
+    @Test func todayProgressAndMasteryMetricsComputeAccurately() {
+        let snap = WidgetSnapshot(
+            deckId: 42,
+            deckName: "Medicine::Cardiology",
+            newCount: 5,
+            learnCount: 5,
+            reviewCount: 10,
+            reviewedToday: 20,
+            streak: 3,
+            lastSevenDays: [1, 2, 3, 4, 5, 6, 7],
+            snapshotDate: date(10, 12),
+            totalCards: 200,
+            matureCards: 100,
+            youngCards: 50,
+            learningCards: 10,
+            unseenCards: 40
+        )
+        #expect(snap.totalDue == 20)
+        #expect(snap.todayTotal == 40)
+        #expect(snap.todayProgressFraction == 0.5)
+        #expect(snap.learnedCardsCount == 150)
+        #expect(snap.masteryFraction == 0.75)
+        #expect(snap.matureFraction == 0.5)
+        #expect(snap.displayModuleName == "Cardiology")
     }
 }

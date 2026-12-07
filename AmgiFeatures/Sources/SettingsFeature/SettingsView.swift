@@ -118,6 +118,14 @@ package struct SettingsView: View {
                 .accessibilityIdentifier("settings.wordSpotlight")
                 SettingsSeparator()
                 SettingsRowLink(
+                    title: "Widgets & Sideload",
+                    systemImage: "square.grid.2x2",
+                    tone: .info
+                ) {
+                    WidgetDiagnosticsView()
+                }
+                SettingsSeparator()
+                SettingsRowLink(
                     title: "Review Behavior",
                     systemImage: "timer",
                     tone: .review

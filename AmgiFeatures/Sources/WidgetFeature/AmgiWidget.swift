@@ -22,9 +22,16 @@ public struct AmgiWidget: Widget {
         ) { entry in
             AmgiWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName("Amgi")
-        .description("See your cards due today.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .configurationDisplayName("Study Progress")
+        .description("Choose a specific module or All Cards to see today's due cards and progress.")
+        .supportedFamilies([
+            .systemSmall,
+            .systemMedium,
+            .systemLarge,
+            .accessoryCircular,
+            .accessoryRectangular,
+            .accessoryInline,
+        ])
     }
 }
 
@@ -43,6 +50,12 @@ struct AmgiWidgetEntryView: View {
                 MediumWidgetView(snapshot: entry.snapshot)
             case .systemLarge:
                 LargeWidgetView(snapshot: entry.snapshot)
+            case .accessoryCircular:
+                AccessoryCircularWidgetView(snapshot: entry.snapshot)
+            case .accessoryRectangular:
+                AccessoryRectangularWidgetView(snapshot: entry.snapshot)
+            case .accessoryInline:
+                AccessoryInlineWidgetView(snapshot: entry.snapshot)
             default:
                 SmallWidgetView(snapshot: entry.snapshot)
             }

@@ -16,42 +16,55 @@ struct SmallWidgetView: View {
     let snapshot: WidgetSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            StreakLabel(days: snapshot.streak)
+        VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
+            HStack(spacing: AmgiSpacing.xs) {
+                Text(snapshot.displayModuleName)
+                    .amgiFont(.captionBold)
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer()
+                StreakLabel(days: snapshot.streak, compact: true)
+            }
 
-            DueHero(totalDue: snapshot.totalDue)
+            Spacer(minLength: 0)
 
-            Spacer()
+            HStack(alignment: .center, spacing: AmgiSpacing.sm) {
+                DueHero(totalDue: snapshot.totalDue, size: 42)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(snapshot.deckName)
-                .amgiFont(.micro)
-                .foregroundStyle(palette.textTertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                TodayProgressRing(fraction: snapshot.todayProgressFraction, diameter: 44, lineWidth: 5)
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
+                HStack(spacing: AmgiSpacing.xs) {
+                    Text("\(snapshot.reviewedToday) done")
+                        .amgiFont(.micro, .monospacedDigits)
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+
+                    if snapshot.hasMasteryData {
+                        Spacer(minLength: 0)
+                        Text("\(Int((snapshot.masteryFraction * 100).rounded()))% mastered")
+                            .amgiFont(.micro, .monospacedDigits)
+                            .foregroundStyle(palette.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+
+                LinearProgressBar(fraction: snapshot.todayProgressFraction, height: 5)
+            }
         }
-        .padding(AmgiSpacing.lg)
+        .padding(AmgiSpacing.md + 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .widgetURL(URL(string: "amgi://review?deckId=\(snapshot.deckId)"))
     }
 }
 
 #if DEBUG
-
-// Deliberately a plain SwiftUI preview with a hand-set frame — no WidgetKit
-// preview API. Anything that marks this as a *widget* preview (`#Preview(as:)`
-// or `WidgetPreviewContext`, in either the macro or the PreviewProvider form)
-// makes Xcode look for a widget-extension process to host it. A file in a
-// package target is previewed by XCPreviewAgent, which is an app, so the
-// preview fails with "No candidates found to host preview" — the build graph
-// tags the node `(SmallWidgetView.swift, Previews, widget)` and finds no
-// candidate. Nothing in the package can supply that host; only moving these
-// files back into the AmgiWidget target would.
-//
-// So: the real view, at the nominal small-widget size, with the widget's
-// rounded background faked. Palette falls back to the `\.palette` default
-// rather than ThemeManager's live theme.
 #Preview {
     WidgetPreviewFrame(width: 170, height: 170) {
         SmallWidgetView(snapshot: .placeholder)

@@ -34,11 +34,17 @@ struct ReviewSettingsView: View {
     @Shared(.appStorage(WhiteboardPreferences.Keys.enabledByDefault))
     private var whiteboardEnabledByDefault: Bool = false
 
+    @Shared(.appStorage(WhiteboardPreferences.Keys.alwaysShowBubble))
+    private var whiteboardAlwaysShowBubble: Bool = false
+
     @Shared(.appStorage(WhiteboardPreferences.Keys.inkStyle))
     private var whiteboardInkStyleRaw: String = WhiteboardInkStyle.fountain.rawValue
 
     @Shared(.appStorage(WhiteboardPreferences.Keys.stability))
     private var whiteboardStability: Double = 0.45
+
+    @Shared(.appStorage(WhiteboardPreferences.Keys.holdToSnapShapes))
+    private var whiteboardHoldToSnapShapes: Bool = true
 
     @Shared(.appStorage(WhiteboardPreferences.Keys.stylusOnly))
     private var whiteboardStylusOnly: Bool = false
@@ -137,13 +143,20 @@ struct ReviewSettingsView: View {
                     isOn: Binding($whiteboardEnabledByDefault)
                 )
                 SettingsSeparator()
+                SettingsToggleRow(
+                    title: "Always show movable bubble",
+                    systemImage: "bubble.circle",
+                    tone: .accent,
+                    isOn: Binding($whiteboardAlwaysShowBubble)
+                )
+                SettingsSeparator()
                 SettingsPickerRow(
                     title: "Default ink style",
                     systemImage: "paintbrush.pointed",
                     tone: .mature,
                     selection: Binding($whiteboardInkStyleRaw)
                 ) {
-                    ForEach(WhiteboardInkStyle.allCases) { style in
+                    ForEach(WhiteboardInkStyle.penStyles) { style in
                         Text(style.displayName).tag(style.rawValue)
                     }
                 }
@@ -162,6 +175,13 @@ struct ReviewSettingsView: View {
                 }
                 .padding(.horizontal, AmgiSpacing.lg)
                 .padding(.vertical, AmgiSpacing.sm)
+                SettingsSeparator()
+                SettingsToggleRow(
+                    title: "Hold-to-snap geometric shapes",
+                    systemImage: "square.on.circle",
+                    tone: .mature,
+                    isOn: Binding($whiteboardHoldToSnapShapes)
+                )
                 SettingsSeparator()
                 SettingsPickerRow(
                     title: "Canvas background",

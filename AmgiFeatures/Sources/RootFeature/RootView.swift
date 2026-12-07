@@ -36,6 +36,7 @@ public struct RootView: View {
     @Bindable private var accountStore = AccountStore.shared
 
     @State private var pendingReviewDeckId: DeckID?
+    @State private var openStudyTrigger = UUID()
     @State private var showImport = false
     @State private var refreshID = UUID()
     @State private var wordSheet: WordSpotlightSheet?
@@ -68,8 +69,10 @@ public struct RootView: View {
                 wordSpotlight.pendingLink = nil
             }
             .onChange(of: scenePhase) { oldPhase, newPhase in
-                if newPhase == .active {
+                if newPhase == .active || newPhase == .background {
                     Task { await writeWidgetSnapshot() }
+                }
+                if newPhase == .active {
                     Task { await wordSpotlight.refreshIfNeeded() }
                 }
                 // A suspended app can resume past the scheduler's day
@@ -88,13 +91,23 @@ public struct RootView: View {
                     wordSheet = .settings
                     return
                 }
+                if url.scheme == "amgi", url.host == "study" {
+                    pendingReviewDeckId = nil
+                    openStudyTrigger = UUID()
+                    return
+                }
                 guard url.scheme == "amgi",
                       url.host == "review",
                       let deckIdStr = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                           .queryItems?.first(where: { $0.name == "deckId" })?.value,
                       let deckId = Int64(deckIdStr)
                 else { return }
-                pendingReviewDeckId = DeckID(deckId)
+                if deckId == 0 {
+                    pendingReviewDeckId = nil
+                    openStudyTrigger = UUID()
+                } else {
+                    pendingReviewDeckId = DeckID(deckId)
+                }
             }
             .sheet(item: $wordSheet) { spotlightSheet($0) }
             .themedRoot()
@@ -143,6 +156,7 @@ public struct RootView: View {
     private var main: some View {
         MainTabView(
             refreshID: refreshID,
+            openStudyTrigger: openStudyTrigger,
             showReaderTab: showReaderTab,
             isGlobalShortcutsEnabled: pendingReviewDeckId == nil && !showImport && wordSheet == nil,
             onImport: { showImport = true },
@@ -161,6 +175,7 @@ public struct RootView: View {
         .deckImport(isPresented: $showImport) {
             store.invalidateAll()
             refreshID = UUID()
+            Task { await writeWidgetSnapshot() }
         }
         .fullScreenCover(item: $pendingReviewDeckId) { deckId in
             ReviewView(deckId: deckId) {

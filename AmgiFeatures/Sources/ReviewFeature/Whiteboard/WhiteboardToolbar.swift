@@ -11,34 +11,297 @@ import SwiftUI
 import Theme
 import UI
 
-/// Floating GoodNotes-style ink & whiteboard toolbar + overlay container.
+/// Floating GoodNotes-style ink & whiteboard overlay with a freely movable
+/// collapsible bubble and expandable GoodNotes tool bar.
 struct WhiteboardOverlayView<Content: View>: View {
     @Bindable var state: WhiteboardState
     @ViewBuilder let content: () -> Content
 
+    @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var bubbleDragOffset: CGSize = .zero
+    @State private var isDraggingBubble = false
+    @State private var barSize: CGSize = CGSize(width: 340, height: 52)
+
     var body: some View {
-        ZStack(alignment: .top) {
-            content()
+        content()
+            .overlay {
+                GeometryReader { geo in
+                    ZStack {
+                        if state.isOpen {
+                            #if canImport(UIKit)
+                            WhiteboardCanvasView(state: state)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .allowsHitTesting(state.isCanvasReceivingTouches)
+                                .transition(.opacity)
+                            #endif
+                        }
 
-            if state.isOpen {
-                #if canImport(UIKit)
-                WhiteboardCanvasView(state: state)
-                    .allowsHitTesting(state.isDrawingActive)
-                    .transition(.opacity)
-                #endif
+                        if state.isOpen && state.canvasZoomScale > 1.02 {
+                            zoomResetChip
+                                .position(x: 68, y: max(30, geo.size.height - 28))
+                        }
 
-                WhiteboardToolbar(state: state)
-                    .padding(.top, AmgiSpacing.xs)
-                    .padding(.horizontal, AmgiSpacing.sm)
-                    .transition(AmgiMotion.slide(from: .top))
+                        if state.isOpen && state.hasSelection {
+                            lassoActionBar(canvasSize: geo.size)
+                                .position(x: geo.size.width * 0.5, y: max(40, geo.size.height - 34))
+                                .transition(AmgiMotion.reveal)
+                        }
+
+                        if state.isOverlayVisible {
+                            floatingControl(in: geo.size)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .coordinateSpace(name: "WhiteboardOverlaySpace")
+                }
             }
+            .animation(AmgiMotion.quick, value: state.isOpen)
+            .animation(AmgiMotion.quick, value: state.isToolbarExpanded)
+            .animation(AmgiMotion.quick, value: state.hasSelection)
+    }
+
+    @ViewBuilder
+    private func floatingControl(in containerSize: CGSize) -> some View {
+        let isExpanded = state.isOpen && state.isToolbarExpanded
+        let rawCenter = CGPoint(
+            x: containerSize.width * state.bubbleNormalizedX + bubbleDragOffset.width,
+            y: containerSize.height * state.bubbleNormalizedY + bubbleDragOffset.height
+        )
+
+        if isExpanded {
+            let maxBarWidth = max(220, containerSize.width - 20)
+            let effectiveWidth = min(maxBarWidth, max(220, barSize.width))
+            let effectiveHeight = max(46, barSize.height)
+            let minX = min(containerSize.width * 0.5, effectiveWidth * 0.5 + 10)
+            let maxX = max(containerSize.width * 0.5, containerSize.width - effectiveWidth * 0.5 - 10)
+            let minY = effectiveHeight * 0.5 + 8
+            let maxY = max(minY, containerSize.height - effectiveHeight * 0.5 - 8)
+            let clamped = CGPoint(
+                x: min(max(rawCenter.x, minX), maxX),
+                y: min(max(rawCenter.y, minY), maxY)
+            )
+
+            WhiteboardToolbar(
+                state: state,
+                maxWidth: maxBarWidth,
+                isDragging: isDraggingBubble,
+                dragGesture: makeBubbleDragGesture(in: containerSize)
+            )
+            .background {
+                GeometryReader { barGeo in
+                    Color.clear
+                        .onAppear { barSize = barGeo.size }
+                        .onChange(of: barGeo.size) { _, next in barSize = next }
+                }
+            }
+            .position(clamped)
+            .transition(AmgiMotion.reveal)
+        } else {
+            let bubbleRadius: CGFloat = 25
+            let minX = bubbleRadius + 8
+            let maxX = max(minX, containerSize.width - bubbleRadius - 8)
+            let minY = bubbleRadius + 8
+            let maxY = max(minY, containerSize.height - bubbleRadius - 8)
+            let clamped = CGPoint(
+                x: min(max(rawCenter.x, minX), maxX),
+                y: min(max(rawCenter.y, minY), maxY)
+            )
+
+            MovableWhiteboardBubble(state: state, isDragging: isDraggingBubble)
+                .frame(width: 48, height: 48)
+                .highPriorityGesture(makeBubbleDragGesture(in: containerSize))
+                .position(clamped)
+                .transition(AmgiMotion.reveal)
         }
-        .animation(AmgiMotion.quick, value: state.isOpen)
+    }
+
+    private func makeBubbleDragGesture(in containerSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { value in
+                isDraggingBubble = true
+                bubbleDragOffset = value.translation
+            }
+            .onEnded { value in
+                let width = max(1, containerSize.width)
+                let height = max(1, containerSize.height)
+                let rawX = width * state.bubbleNormalizedX + value.translation.width
+                let rawY = height * state.bubbleNormalizedY + value.translation.height
+                let nextNormX = min(max(rawX / width, 0.06), 0.94)
+                let nextNormY = min(max(rawY / height, 0.07), 0.93)
+                withAnimation(AmgiMotion.momentum) {
+                    state.bubbleNormalizedX = nextNormX
+                    state.bubbleNormalizedY = nextNormY
+                    bubbleDragOffset = .zero
+                    isDraggingBubble = false
+                }
+            }
+    }
+
+    private var zoomResetChip: some View {
+        Button {
+            state.resetZoom()
+        } label: {
+            HStack(spacing: AmgiSpacing.xs) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .amgiFont(.micro)
+                Text("\(Int((state.canvasZoomScale * 100).rounded()))%")
+                    .amgiFont(.micro, .monospacedDigits)
+            }
+            .foregroundStyle(palette.textPrimary)
+            .padding(.horizontal, AmgiSpacing.sm)
+            .padding(.vertical, AmgiSpacing.xs + 2)
+            .amgiMaterial(.regular, in: Capsule(), interactive: true)
+            .amgiMaterialElevation(Capsule(), radius: AmgiRadius.small, y: 2, opacity: 0.14)
+        }
+        .buttonStyle(.pressScale)
+        .accessibilityLabel("Reset canvas zoom")
+    }
+
+    private func lassoActionBar(canvasSize: CGSize) -> some View {
+        let isDark = colorScheme == .dark
+        return HStack(spacing: AmgiSpacing.sm) {
+            ForEach(WhiteboardInkColor.penSwatches.prefix(4)) { swatch in
+                Button {
+                    state.recolorSelection(to: swatch.id)
+                } label: {
+                    Circle()
+                        .fill(swatch.swiftUIColor(isDark: isDark))
+                        .frame(width: 18, height: 18)
+                        .overlay {
+                            Circle().strokeBorder(palette.border, lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Recolor selection \(swatch.label)")
+            }
+
+            Rectangle()
+                .fill(palette.separator)
+                .frame(width: 1, height: 16)
+
+            Button {
+                state.duplicateSelection(in: canvasSize)
+            } label: {
+                Image(systemName: "plus.square.on.square")
+                    .amgiFont(.body)
+                    .foregroundStyle(palette.textPrimary)
+            }
+            .buttonStyle(.pressScale)
+            .accessibilityLabel("Duplicate selected strokes")
+
+            Button(role: .destructive) {
+                state.deleteSelection()
+            } label: {
+                Image(systemName: "trash")
+                    .amgiFont(.body)
+                    .foregroundStyle(palette.danger)
+            }
+            .buttonStyle(.pressScale)
+            .accessibilityLabel("Delete selected strokes")
+
+            Button {
+                state.clearSelection()
+            } label: {
+                Image(systemName: "checkmark.circle.fill")
+                    .amgiFont(.body)
+                    .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.pressScale)
+            .accessibilityLabel("Done selecting")
+        }
+        .padding(.horizontal, AmgiSpacing.md)
+        .padding(.vertical, AmgiSpacing.xs + 2)
+        .amgiMaterial(.regular, in: Capsule(), interactive: true)
+        .amgiMaterialElevation(Capsule(), radius: AmgiRadius.small, y: 2, opacity: 0.16)
     }
 }
 
-struct WhiteboardToolbar: View {
+// MARK: - Movable Collapsed Bubble
+
+private struct MovableWhiteboardBubble: View {
     @Bindable var state: WhiteboardState
+    let isDragging: Bool
+
+    @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    private var bubbleAccent: Color {
+        if !state.isOpen {
+            return palette.accent
+        }
+        switch state.selectedTool {
+        case .pen, .highlighter:
+            return state.activeSwatch.swiftUIColor(isDark: isDark)
+        case .eraser, .lasso, .pan:
+            return palette.accent
+        }
+    }
+
+    private var activeSymbol: String {
+        if !state.isOpen {
+            return "pencil.tip"
+        }
+        if state.selectedTool == .pen {
+            return state.penStyle.symbolName
+        }
+        return state.selectedTool.symbolName
+    }
+
+    var body: some View {
+        Button {
+            if state.isOpen {
+                state.isToolbarExpanded = true
+            } else {
+                state.openFromBubble()
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(Color.clear)
+                    .frame(width: 48, height: 48)
+                    .overlay {
+                        Image(systemName: activeSymbol)
+                            .amgiFont(.bodyEmphasis)
+                            .foregroundStyle(state.isOpen ? bubbleAccent : palette.textPrimary)
+                    }
+                    .overlay {
+                        Circle()
+                            .strokeBorder(
+                                state.isOpen ? bubbleAccent.opacity(0.65) : palette.border,
+                                lineWidth: state.isOpen ? 2 : 1
+                            )
+                    }
+
+                if state.isOpen {
+                    Circle()
+                        .fill(bubbleAccent)
+                        .frame(width: 11, height: 11)
+                        .overlay {
+                            Circle().strokeBorder(palette.surface, lineWidth: 1.5)
+                        }
+                        .offset(x: -2, y: -2)
+                }
+            }
+            .amgiMaterial(.regular, in: Circle(), interactive: true)
+            .amgiMaterialElevation(Circle(), radius: AmgiRadius.small, y: 3, opacity: 0.18)
+            .scaleEffect(isDragging ? 1.10 : 1.0)
+        }
+        .buttonStyle(.pressScale)
+        .accessibilityLabel(state.isOpen ? "Expand GoodNotes whiteboard toolbar" : "Open GoodNotes whiteboard")
+    }
+}
+
+// MARK: - Expanded GoodNotes Floating Bar
+
+struct WhiteboardToolbar<DragG: Gesture>: View {
+    @Bindable var state: WhiteboardState
+    var maxWidth: CGFloat = 520
+    var isDragging: Bool = false
+    let dragGesture: DragG
 
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
@@ -46,94 +309,189 @@ struct WhiteboardToolbar: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AmgiSpacing.sm) {
-                penButton
-                settingsButton
-                colorSwatches
-                divider
-                eraserButton
-                undoRedoGroup
-                divider
-                interactToggleButton
-                visibilityButton
-                closeButton
-            }
-            .padding(.horizontal, AmgiSpacing.md)
-            .padding(.vertical, AmgiSpacing.xs + 2)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .amgiMaterial(.regular, in: Capsule(), interactive: true)
-        .amgiMaterialElevation(Capsule(), radius: AmgiRadius.small, y: 2, opacity: 0.14)
+    private static let penWidthPresets: [Double] = [1.5, 3.0, 5.5]
+    private static let highlighterWidthPresets: [Double] = [12.0, 18.0, 26.0]
+
+    private var quickWidthPresets: [Double] {
+        state.selectedTool == .highlighter ? Self.highlighterWidthPresets : Self.penWidthPresets
     }
 
-    private var penButton: some View {
-        Button {
-            if state.isEraserSelected || !state.isDrawingActive {
-                state.isEraserSelected = false
-                state.isDrawingActive = true
-            } else {
-                showSettingsPopover = true
+    var body: some View {
+        HStack(spacing: AmgiSpacing.xs) {
+            dragHandle
+            collapseButton
+            divider
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: AmgiSpacing.xs + 2) {
+                    toolSlots
+                    divider
+                    quickThicknessDots
+                    divider
+                    colorSwatches
+                    divider
+                    paperMenuButton
+                    undoRedoGroup
+                    divider
+                    visibilityButton
+                    settingsButton
+                }
+                .padding(.vertical, AmgiSpacing.xs)
             }
-        } label: {
-            HStack(spacing: AmgiSpacing.xs) {
-                Image(systemName: state.inkStyle.symbolName)
-                    .amgiFont(.bodyEmphasis)
-                Text("\(Int((state.stability * 100).rounded()))%")
-                    .amgiFont(.micro, .monospaced)
-                Image(systemName: "chevron.down")
-                    .amgiFont(.micro)
-            }
-            .padding(.horizontal, AmgiSpacing.sm)
-            .padding(.vertical, AmgiSpacing.xs + 2)
-            .background(
-                (!state.isEraserSelected && state.isDrawingActive) ? palette.accentSoft : Color.clear,
-                in: Capsule()
-            )
-            .foregroundStyle(
-                (!state.isEraserSelected && state.isDrawingActive) ? palette.accent : palette.textPrimary
-            )
+            .frame(maxWidth: max(120, maxWidth - 108))
+
+            divider
+            closeButton
         }
-        .buttonStyle(.pressScale)
-        .accessibilityLabel("Pen style and stability")
+        .padding(.horizontal, AmgiSpacing.sm + 2)
+        .padding(.vertical, AmgiSpacing.xs)
+        .amgiMaterial(.regular, in: Capsule(), interactive: true)
+        .amgiMaterialElevation(Capsule(), radius: AmgiRadius.small, y: 3, opacity: 0.16)
+        .scaleEffect(isDragging ? 1.02 : 1.0)
         .popover(isPresented: $showSettingsPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             WhiteboardPenSettingsPopover(state: state)
         }
     }
 
-    private var settingsButton: some View {
+    private var dragHandle: some View {
+        Image(systemName: "line.3.horizontal")
+            .amgiFont(.micro)
+            .foregroundStyle(palette.textTertiary)
+            .padding(.horizontal, AmgiSpacing.xs + 2)
+            .padding(.vertical, AmgiSpacing.sm)
+            .contentShape(Rectangle())
+            .gesture(dragGesture)
+            .accessibilityLabel("Drag toolbar anywhere")
+    }
+
+    private var collapseButton: some View {
         Button {
-            showSettingsPopover = true
+            state.isToolbarExpanded = false
         } label: {
-            Image(systemName: "slider.horizontal.3")
+            Image(systemName: "minus.circle")
                 .amgiFont(.body)
-                .padding(AmgiSpacing.xs + 2)
-                .background(
-                    showSettingsPopover ? palette.accentSoft : Color.clear,
-                    in: Circle()
-                )
-                .foregroundStyle(showSettingsPopover ? palette.accent : palette.textPrimary)
+                .foregroundStyle(palette.textSecondary)
+                .padding(AmgiSpacing.xs)
         }
         .buttonStyle(.pressScale)
-        .accessibilityLabel("Ink and whiteboard settings")
+        .accessibilityLabel("Collapse toolbar to bubble")
+    }
+
+    private var toolSlots: some View {
+        HStack(spacing: AmgiSpacing.xxs + 1) {
+            toolButton(
+                tool: .pen,
+                symbol: state.penStyle.symbolName,
+                tint: state.penSwatch.swiftUIColor(isDark: isDark),
+                label: "Pen"
+            )
+            toolButton(
+                tool: .highlighter,
+                symbol: WhiteboardTool.highlighter.symbolName,
+                tint: state.highlighterSwatch.swiftUIColor(isDark: isDark),
+                label: "Highlighter"
+            )
+            toolButton(
+                tool: .eraser,
+                symbol: WhiteboardTool.eraser.symbolName,
+                tint: palette.accent,
+                label: "Eraser"
+            )
+            toolButton(
+                tool: .lasso,
+                symbol: WhiteboardTool.lasso.symbolName,
+                tint: palette.accent,
+                label: "Lasso selection"
+            )
+            toolButton(
+                tool: .pan,
+                symbol: WhiteboardTool.pan.symbolName,
+                tint: palette.accent,
+                label: "Scroll and tap card"
+            )
+        }
+    }
+
+    private func toolButton(tool: WhiteboardTool, symbol: String, tint: Color, label: String) -> some View {
+        let selected = state.selectedTool == tool
+        return Button {
+            if selected && (tool == .pen || tool == .highlighter || tool == .eraser) {
+                showSettingsPopover = true
+            } else {
+                state.selectTool(tool)
+            }
+        } label: {
+            Image(systemName: symbol)
+                .amgiFont(.bodyEmphasis)
+                .frame(width: 30, height: 30)
+                .background(selected ? palette.accentSoft : Color.clear, in: Circle())
+                .foregroundStyle(selected ? tint : palette.textPrimary)
+                .overlay(alignment: .bottom) {
+                    if selected && (tool == .pen || tool == .highlighter) {
+                        Capsule()
+                            .fill(tint)
+                            .frame(width: 12, height: 2.5)
+                            .offset(y: -2)
+                    }
+                }
+        }
+        .buttonStyle(.pressScale)
+        .accessibilityLabel(label)
+    }
+
+    private var quickThicknessDots: some View {
+        HStack(spacing: AmgiSpacing.xs) {
+            ForEach(Array(quickWidthPresets.enumerated()), id: \.offset) { index, width in
+                let isHighlightTool = state.selectedTool == .highlighter
+                let currentW = isHighlightTool ? state.highlighterWidth : state.strokeWidth
+                let selected = (state.selectedTool == .pen || state.selectedTool == .highlighter)
+                    && abs(currentW - width) < (isHighlightTool ? 2.5 : 0.75)
+                let dotSize = CGFloat(5 + index * 3)
+
+                Button {
+                    if isHighlightTool {
+                        state.highlighterWidth = width
+                    } else {
+                        state.strokeWidth = width
+                        if state.selectedTool != .pen {
+                            state.selectTool(.pen)
+                        }
+                    }
+                } label: {
+                    Circle()
+                        .fill(selected ? palette.accent : palette.textPrimary.opacity(0.72))
+                        .frame(width: dotSize, height: dotSize)
+                        .frame(width: 24, height: 26)
+                        .background(selected ? palette.accentSoft : Color.clear, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stroke thickness \(String(format: "%.1f", width))")
+            }
+        }
     }
 
     private var colorSwatches: some View {
-        let swatches = state.inkStyle.isHighlighter
+        let isHighlighter = state.selectedTool == .highlighter
+        let swatches = isHighlighter
             ? WhiteboardInkColor.highlighterSwatches
             : WhiteboardInkColor.penSwatches
-        return HStack(spacing: AmgiSpacing.xs + 2) {
+        let currentId = isHighlighter ? state.highlighterColorId : state.penColorId
+
+        return HStack(spacing: AmgiSpacing.xs + 1) {
             ForEach(swatches) { swatch in
-                let selected = !state.isEraserSelected && state.inkColorId == swatch.id
+                let selected = (state.selectedTool == .pen || state.selectedTool == .highlighter)
+                    && currentId == swatch.id
                 Button {
-                    state.inkColorId = swatch.id
-                    state.isEraserSelected = false
-                    state.isDrawingActive = true
+                    if isHighlighter {
+                        state.highlighterColorId = swatch.id
+                    } else {
+                        state.penColorId = swatch.id
+                        state.selectTool(.pen)
+                    }
                 } label: {
                     Circle()
                         .fill(swatch.swiftUIColor(isDark: isDark))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 19, height: 19)
                         .overlay {
                             Circle()
                                 .strokeBorder(
@@ -141,7 +499,7 @@ struct WhiteboardToolbar: View {
                                     lineWidth: selected ? 2.5 : 1
                                 )
                         }
-                        .scaleEffect(selected ? 1.12 : 1.0)
+                        .scaleEffect(selected ? 1.14 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(swatch.label)
@@ -149,32 +507,26 @@ struct WhiteboardToolbar: View {
         }
     }
 
-    private var eraserButton: some View {
-        Button {
-            if state.isEraserSelected {
-                showSettingsPopover = true
-            } else {
-                state.isEraserSelected = true
-                state.isDrawingActive = true
+    private var paperMenuButton: some View {
+        Menu {
+            ForEach(WhiteboardBackgroundMode.allCases) { mode in
+                Button {
+                    state.backgroundMode = mode
+                } label: {
+                    Label(mode.displayName, systemImage: mode.symbolName)
+                }
             }
         } label: {
-            Image(systemName: "eraser")
-                .amgiFont(.bodyEmphasis)
-                .padding(AmgiSpacing.xs + 2)
-                .background(
-                    (state.isEraserSelected && state.isDrawingActive) ? palette.accentSoft : Color.clear,
-                    in: Circle()
-                )
-                .foregroundStyle(
-                    (state.isEraserSelected && state.isDrawingActive) ? palette.accent : palette.textPrimary
-                )
+            Image(systemName: state.backgroundMode.symbolName)
+                .amgiFont(.body)
+                .foregroundStyle(state.backgroundMode == .transparent ? palette.textSecondary : palette.accent)
+                .padding(AmgiSpacing.xs + 1)
         }
-        .buttonStyle(.pressScale)
-        .accessibilityLabel("Eraser")
+        .accessibilityLabel("Paper background")
     }
 
     private var undoRedoGroup: some View {
-        HStack(spacing: AmgiSpacing.xs) {
+        HStack(spacing: AmgiSpacing.xxs) {
             Button { state.undo() } label: {
                 Image(systemName: "arrow.uturn.backward")
                     .amgiFont(.body)
@@ -196,27 +548,10 @@ struct WhiteboardToolbar: View {
                     .amgiFont(.body)
                     .padding(AmgiSpacing.xs)
             }
-            .disabled(!state.canUndo)
+            .disabled(!state.hasStrokes)
             .accessibilityLabel("Clear whiteboard")
         }
         .foregroundStyle(palette.textPrimary)
-    }
-
-    private var interactToggleButton: some View {
-        Button {
-            state.isDrawingActive.toggle()
-        } label: {
-            Image(systemName: state.isDrawingActive ? "hand.draw" : "hand.raised.fill")
-                .amgiFont(.bodyEmphasis)
-                .padding(AmgiSpacing.xs + 2)
-                .background(
-                    !state.isDrawingActive ? palette.accentSoft : Color.clear,
-                    in: Circle()
-                )
-                .foregroundStyle(!state.isDrawingActive ? palette.accent : palette.textPrimary)
-        }
-        .buttonStyle(.pressScale)
-        .accessibilityLabel(state.isDrawingActive ? "Switch to scroll and tap card" : "Resume drawing")
     }
 
     private var visibilityButton: some View {
@@ -232,6 +567,20 @@ struct WhiteboardToolbar: View {
         .accessibilityLabel(state.isInkHidden ? "Show ink" : "Hide ink")
     }
 
+    private var settingsButton: some View {
+        Button {
+            showSettingsPopover = true
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .amgiFont(.body)
+                .padding(AmgiSpacing.xs)
+                .background(showSettingsPopover ? palette.accentSoft : Color.clear, in: Circle())
+                .foregroundStyle(showSettingsPopover ? palette.accent : palette.textPrimary)
+        }
+        .buttonStyle(.pressScale)
+        .accessibilityLabel("Ink and whiteboard settings")
+    }
+
     private var closeButton: some View {
         Button {
             state.isOpen = false
@@ -239,7 +588,7 @@ struct WhiteboardToolbar: View {
             Image(systemName: "xmark")
                 .amgiFont(.captionBold)
                 .foregroundStyle(palette.textSecondary)
-                .padding(AmgiSpacing.xs + 2)
+                .padding(AmgiSpacing.xs + 1)
         }
         .buttonStyle(.pressScale)
         .accessibilityLabel("Close whiteboard")
@@ -273,7 +622,7 @@ struct WhiteboardPenSettingsPopover: View {
     private static let highlighterWidthPresets: [Double] = [12.0, 18.0, 24.0, 32.0]
 
     private var widthPresets: [Double] {
-        state.inkStyle.isHighlighter ? Self.highlighterWidthPresets : Self.penWidthPresets
+        state.selectedTool == .highlighter ? Self.highlighterWidthPresets : Self.penWidthPresets
     }
 
     var body: some View {
@@ -291,7 +640,7 @@ struct WhiteboardPenSettingsPopover: View {
             }
         }
         .background(palette.background)
-        .frame(width: 340, height: 470)
+        .frame(width: 340, height: 490)
         .presentationCompactAdaptation(.popover)
     }
 
@@ -360,7 +709,7 @@ struct WhiteboardPenSettingsPopover: View {
 
                 Slider(
                     value: $state.activeWidth,
-                    in: state.inkStyle.isHighlighter ? 8...36 : 1...16,
+                    in: state.selectedTool == .highlighter ? 8...36 : 1...16,
                     step: 0.5
                 )
                 .tint(palette.accent)
@@ -402,7 +751,7 @@ struct WhiteboardPenSettingsPopover: View {
     private var stabilizationCard: some View {
         popoverCard(
             title: "GoodNotes-Style Stabilization",
-            footer: "Higher stability filters hand tremor and smooths stroke width transitions for cleaner handwriting and kanji."
+            footer: "Higher stability filters hand tremor and smooths stroke width transitions while preserving sharp corners."
         ) {
             HStack {
                 Text("Ink Stability")
@@ -521,7 +870,18 @@ struct WhiteboardPenSettingsPopover: View {
     }
 
     private var stylusAndStorageCard: some View {
-        popoverCard(title: "Stylus & Storage") {
+        popoverCard(
+            title: "GoodNotes Gestures & Storage",
+            footer: "Pause at stroke end to snap lines/shapes. Two-finger tap undoes; three-finger tap redoes."
+        ) {
+            Toggle("Hold-to-Snap Shapes", isOn: $state.holdToSnapShapes)
+                .amgiFont(.body)
+                .tint(palette.accent)
+            Divider()
+            Toggle("Always Show Floating Bubble", isOn: $state.alwaysShowBubble)
+                .amgiFont(.body)
+                .tint(palette.accent)
+            Divider()
             Toggle("Apple Pencil Only (Palm Rejection)", isOn: $state.stylusOnly)
                 .amgiFont(.body)
                 .tint(palette.accent)
@@ -603,25 +963,26 @@ private struct StabilityPreviewStrip: View {
                 samples.append(stabilizer.process(raw))
             }
 
+            let previewStroke = InkStroke(
+                style: style,
+                colorId: "adaptive",
+                baseWidth: min(baseWidth, 12),
+                stability: stability,
+                samples: samples,
+                canvasSize: size
+            )
             let previewAlpha = style.isHighlighter ? 0.35 : 1.0
             let resolvedColor = color.opacity(previewAlpha)
-            for i in 1..<samples.count {
-                var path = Path()
-                path.move(to: samples[i - 1].point)
-                path.addLine(to: samples[i].point)
-                let w = WhiteboardInkGeometry.strokeWidth(
-                    at: i,
-                    totalCount: samples.count,
-                    sample: samples[i],
-                    style: style,
-                    baseWidth: min(baseWidth, 12),
-                    stability: stability
-                )
+            if style.isHighlighter {
+                let cgPath = WhiteboardInkGeometry.buildSmoothCenterlinePath(for: previewStroke, in: size)
                 context.stroke(
-                    path,
+                    Path(cgPath),
                     with: .color(resolvedColor),
-                    style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: min(baseWidth, 12), lineCap: .round, lineJoin: .round)
                 )
+            } else {
+                let cgPath = WhiteboardInkGeometry.buildRibbonPath(for: previewStroke, in: size)
+                context.fill(Path(cgPath), with: .color(resolvedColor))
             }
         }
         .frame(height: 52)

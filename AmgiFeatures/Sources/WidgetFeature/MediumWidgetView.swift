@@ -17,49 +17,76 @@ struct MediumWidgetView: View {
 
     var body: some View {
         HStack(spacing: AmgiSpacing.lg) {
-            // Left: streak + hero + deck name
+            // Left: module header + due hero + mastery progress
             VStack(alignment: .leading, spacing: 0) {
-                StreakLabel(days: snapshot.streak)
+                HStack(spacing: AmgiSpacing.xs) {
+                    Text(snapshot.displayModuleName)
+                        .amgiFont(.captionBold)
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    StreakLabel(days: snapshot.streak, compact: true)
+                }
 
-                Spacer()
+                Spacer(minLength: 0)
 
-                DueHero(totalDue: snapshot.totalDue)
+                DueHero(totalDue: snapshot.totalDue, size: 46)
 
-                Spacer()
+                Spacer(minLength: 0)
 
-                Text(snapshot.deckName)
-                    .amgiFont(.micro)
-                    .foregroundStyle(palette.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if snapshot.hasMasteryData {
+                    VStack(alignment: .leading, spacing: AmgiSpacing.xxs + 1) {
+                        HStack {
+                            Text("Mastery")
+                                .amgiFont(.micro)
+                                .foregroundStyle(palette.textTertiary)
+                            Spacer()
+                            Text("\(Int((snapshot.masteryFraction * 100).rounded()))% (\(snapshot.learnedCardsCount)/\(snapshot.totalCards ?? 0))")
+                                .amgiFont(.micro, .monospacedDigits)
+                                .foregroundStyle(palette.textSecondary)
+                                .lineLimit(1)
+                        }
+                        LinearProgressBar(fraction: snapshot.masteryFraction, tint: palette.cardStateMature, height: 4)
+                    }
+                } else {
+                    Text(snapshot.deckName)
+                        .amgiFont(.micro)
+                        .foregroundStyle(palette.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
                 .fill(palette.separator)
                 .frame(width: 1)
 
-            // Right: category breakdown + done today
-            VStack(alignment: .leading, spacing: AmgiSpacing.sm) {
-                CountLegendRow(color: palette.cardStateNew, label: "New", count: snapshot.newCount)
-                CountLegendRow(color: palette.cardStateLearning, label: "Learn", count: snapshot.learnCount)
-                CountLegendRow(color: palette.cardStateReview, label: "Review", count: snapshot.reviewCount)
+            // Right: today's progress bar + card breakdown
+            VStack(alignment: .leading, spacing: AmgiSpacing.xs + 2) {
+                VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
+                    HStack {
+                        Text("Today")
+                            .amgiFont(.micro)
+                            .foregroundStyle(palette.textTertiary)
+                        Spacer()
+                        Text("\(snapshot.reviewedToday)/\(snapshot.todayTotal) (\(Int((snapshot.todayProgressFraction * 100).rounded()))%)")
+                            .amgiFont(.micro, .monospacedDigits)
+                            .foregroundStyle(palette.accent)
+                    }
+                    LinearProgressBar(fraction: snapshot.todayProgressFraction, height: 6)
+                }
 
                 Rectangle()
                     .fill(palette.separator)
                     .frame(height: 1)
 
-                HStack {
-                    Text("Done today")
-                        .amgiFont(.micro)
-                        .foregroundStyle(palette.textTertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(snapshot.reviewedToday)")
-                        .amgiFont(.micro, .monospacedDigits)
-                        .foregroundStyle(palette.textSecondary)
-                }
+                CountLegendRow(color: palette.cardStateNew, label: "New", count: snapshot.newCount)
+                CountLegendRow(color: palette.cardStateLearning, label: "Learn", count: snapshot.learnCount)
+                CountLegendRow(color: palette.cardStateReview, label: "Review", count: snapshot.reviewCount)
             }
-            .frame(minWidth: 108)
+            .frame(minWidth: 126, maxWidth: 148)
         }
         .padding(AmgiSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -68,9 +95,6 @@ struct MediumWidgetView: View {
 }
 
 #if DEBUG
-
-// See the note on SmallWidgetView's preview for why this uses a hand-set frame
-// instead of any WidgetKit preview API.
 #Preview {
     WidgetPreviewFrame(width: 364, height: 170) {
         MediumWidgetView(snapshot: .placeholder)
