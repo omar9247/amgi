@@ -1,0 +1,95 @@
+workflows:
+  amgi-unsigned-ipa:
+    name: Build Amgi Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+
+    environment:
+      xcode: 26.3
+      vars:
+        NIGHTLY_TOOLCHAIN: "nightly-2026-08-17"
+        RUST_TOOLCHAIN: "1.95"
+
+    cache:
+      cache_paths:
+        - ~/.cargo/registry
+        - ~/.cargo/git
+        - $CM_BUILD_DIR/anki-bridge-rs/target
+
+    scripts:
+      - name: Check environment & initialize submodules
+        script: |
+          xcodebuild -version
+          swift --version
+          git submodule sync --recursive
+          git submodule update --init --recursive
+
+      - name: Install Rust, Protobuf, and Tuist
+        script: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+
+          rustup toolchain install "$RUST_TOOLCHAIN" \
+            --target aarch64-apple-ios \
+            --target aarch64-apple-ios-sim \
+            --target x86_64-apple-ios
+          rustup default "$RUST_TOOLCHAIN"
+          rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component rust-src
+
+          for pkg in protobuf swift-protobuf mise; do
+            brew list "$pkg" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg"
+          done
+          mise trust
+          mise install
+
+      - name: Build Rust XCFramework & generate Swift protos
+        script: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export PROTOC="$(which protoc)"
+          chmod +x ./scripts/build-xcframework.sh ./scripts/generate-protos.sh
+          ./scripts/build-xcframework.sh
+          ./scripts/generate-protos.sh
+
+      - name: Generate Xcode project via Tuist
+        script: |
+          mise exec -- tuist install
+          mise exec -- tuist generate --path AmgiApp --no-open
+
+      - name: Archive unsigned Release build & package IPA
+        script: |
+          set -eo pipefail
+          mkdir -p "$CM_BUILD_DIR/build/ios/ipa"
+
+          xcodebuild archive \
+            -workspace AmgiApp/AmgiApp.xcworkspace \
+            -scheme AmgiApp \
+            -configuration Release \
+            -archivePath "$CM_BUILD_DIR/build/AmgiApp.xcarchive" \
+            -destination 'generic/platform=iOS' \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -disableAutomaticPackageResolution \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            2>&1 | tee "$CM_BUILD_DIR/build/xcodebuild-archive.log"
+
+          APP_PATH=$(find "$CM_BUILD_DIR/build/AmgiApp.xcarchive/Products/Applications" -name "*.app" | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: No .app found in archive"
+            exit 1
+          fi
+
+          rm -rf /tmp/Payload
+          mkdir -p /tmp/Payload
+          cp -r "$APP_PATH" /tmp/Payload/
+          (cd /tmp && zip -r "$CM_BUILD_DIR/build/ios/ipa/AmgiApp-unsigned.ipa" Payload)
+          ls -lh "$CM_BUILD_DIR/build/ios/ipa/AmgiApp-unsigned.ipa"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/*.log
