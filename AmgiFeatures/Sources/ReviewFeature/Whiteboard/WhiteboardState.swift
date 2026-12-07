@@ -102,6 +102,7 @@ final class WhiteboardState {
     // MARK: - Computed
 
     var isOverlayVisible: Bool { isOpen || alwaysShowBubble }
+    var isCanvasReceivingTouches: Bool { isOpen && selectedTool != .pan }
     var isDrawingActive: Bool {
         get { isOpen && selectedTool != .pan }
         set {
