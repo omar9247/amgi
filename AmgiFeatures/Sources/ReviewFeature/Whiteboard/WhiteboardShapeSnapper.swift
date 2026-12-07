@@ -244,7 +244,7 @@ enum WhiteboardShapeSnapper {
         }
         let left = rdp(Array(points[0...farIdx]), epsilon: epsilon)
         let right = rdp(Array(points[farIdx..<points.count]) + [start], epsilon: epsilon)
-        var merged = left.dropLast() + right.dropLast()
+        var merged = Array(left.dropLast()) + Array(right.dropLast())
         // Merge near-duplicate or collinear closing vertices
         if merged.count >= 4,
            let first = merged.first, let last = merged.last,

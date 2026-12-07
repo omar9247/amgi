@@ -63,6 +63,7 @@ workflows:
           set -eo pipefail
           mkdir -p "$CM_BUILD_DIR/build/ios/ipa"
 
+          set +e
           xcodebuild archive \
             -workspace AmgiApp/AmgiApp.xcworkspace \
             -scheme AmgiApp \
@@ -77,6 +78,16 @@ workflows:
             -skipPackagePluginValidation \
             -skipMacroValidation \
             2>&1 | tee "$CM_BUILD_DIR/build/xcodebuild-archive.log"
+          ARCHIVE_EXIT=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$ARCHIVE_EXIT" -ne 0 ]; then
+            echo "=== XCODEBUILD ERRORS ==="
+            grep -n -E "(error:|fatal error:|BUILD FAILED|ARCHIVE FAILED)" "$CM_BUILD_DIR/build/xcodebuild-archive.log" | head -n 80 || true
+            echo "=== ARCHIVE LOG TAIL ==="
+            tail -n 60 "$CM_BUILD_DIR/build/xcodebuild-archive.log" || true
+            exit "$ARCHIVE_EXIT"
+          fi
 
           APP_PATH=$(find "$CM_BUILD_DIR/build/AmgiApp.xcarchive/Products/Applications" -name "*.app" | head -1)
           if [ -z "$APP_PATH" ]; then

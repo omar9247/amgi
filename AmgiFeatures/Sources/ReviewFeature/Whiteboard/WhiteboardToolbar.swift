@@ -66,8 +66,8 @@ struct WhiteboardOverlayView<Content: View>: View {
     private func floatingControl(in containerSize: CGSize) -> some View {
         let isExpanded = state.isOpen && state.isToolbarExpanded
         let rawCenter = CGPoint(
-            x: containerSize.width * state.bubbleNormalizedX + bubbleDragOffset.width,
-            y: containerSize.height * state.bubbleNormalizedY + bubbleDragOffset.height
+            x: containerSize.width * CGFloat(state.bubbleNormalizedX) + bubbleDragOffset.width,
+            y: containerSize.height * CGFloat(state.bubbleNormalizedY) + bubbleDragOffset.height
         )
 
         if isExpanded {
@@ -87,7 +87,13 @@ struct WhiteboardOverlayView<Content: View>: View {
                 state: state,
                 maxWidth: maxBarWidth,
                 isDragging: isDraggingBubble,
-                dragGesture: makeBubbleDragGesture(in: containerSize)
+                onDragChanged: { translation in
+                    isDraggingBubble = true
+                    bubbleDragOffset = translation
+                },
+                onDragEnded: { translation in
+                    commitBubbleDrag(translation: translation, in: containerSize)
+                }
             )
             .background {
                 GeometryReader { barGeo in
@@ -124,19 +130,23 @@ struct WhiteboardOverlayView<Content: View>: View {
                 bubbleDragOffset = value.translation
             }
             .onEnded { value in
-                let width = max(1, containerSize.width)
-                let height = max(1, containerSize.height)
-                let rawX = width * state.bubbleNormalizedX + value.translation.width
-                let rawY = height * state.bubbleNormalizedY + value.translation.height
-                let nextNormX = min(max(rawX / width, 0.06), 0.94)
-                let nextNormY = min(max(rawY / height, 0.07), 0.93)
-                withAnimation(AmgiMotion.momentum) {
-                    state.bubbleNormalizedX = nextNormX
-                    state.bubbleNormalizedY = nextNormY
-                    bubbleDragOffset = .zero
-                    isDraggingBubble = false
-                }
+                commitBubbleDrag(translation: value.translation, in: containerSize)
             }
+    }
+
+    private func commitBubbleDrag(translation: CGSize, in containerSize: CGSize) {
+        let width = max(1, containerSize.width)
+        let height = max(1, containerSize.height)
+        let rawX = width * CGFloat(state.bubbleNormalizedX) + translation.width
+        let rawY = height * CGFloat(state.bubbleNormalizedY) + translation.height
+        let nextNormX = Double(min(max(rawX / width, 0.06), 0.94))
+        let nextNormY = Double(min(max(rawY / height, 0.07), 0.93))
+        withAnimation(AmgiMotion.momentum) {
+            state.bubbleNormalizedX = nextNormX
+            state.bubbleNormalizedY = nextNormY
+            bubbleDragOffset = .zero
+            isDraggingBubble = false
+        }
     }
 
     private var zoomResetChip: some View {
@@ -297,11 +307,12 @@ private struct MovableWhiteboardBubble: View {
 
 // MARK: - Expanded GoodNotes Floating Bar
 
-struct WhiteboardToolbar<DragG: Gesture>: View {
+struct WhiteboardToolbar: View {
     @Bindable var state: WhiteboardState
     var maxWidth: CGFloat = 520
     var isDragging: Bool = false
-    let dragGesture: DragG
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: (CGSize) -> Void
 
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
@@ -360,7 +371,11 @@ struct WhiteboardToolbar<DragG: Gesture>: View {
             .padding(.horizontal, AmgiSpacing.xs + 2)
             .padding(.vertical, AmgiSpacing.sm)
             .contentShape(Rectangle())
-            .gesture(dragGesture)
+            .gesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .onChanged { value in onDragChanged(value.translation) }
+                    .onEnded { value in onDragEnded(value.translation) }
+            )
             .accessibilityLabel("Drag toolbar anywhere")
     }
 

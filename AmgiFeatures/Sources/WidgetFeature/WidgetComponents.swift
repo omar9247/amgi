@@ -63,7 +63,7 @@ struct TodayProgressRing: View {
     var diameter: CGFloat = 48
     var lineWidth: CGFloat = 5.5
 
-    private var clamped: Double { min(max(fraction, 0), 1) }
+    private var clamped: CGFloat { CGFloat(min(max(fraction, 0), 1)) }
 
     var body: some View {
         ZStack {
@@ -73,14 +73,14 @@ struct TodayProgressRing: View {
                 .trim(from: 0, to: clamped > 0 ? max(0.04, clamped) : 0)
                 .stroke(palette.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text("\(Int((clamped * 100).rounded()))%")
+            Text("\(Int((Double(clamped) * 100).rounded()))%")
                 .amgiFont(size: diameter * 0.25, weight: .semibold, tracking: -0.2, relativeTo: .caption2)
                 .monospacedDigit()
                 .foregroundStyle(palette.textPrimary)
         }
         .frame(width: diameter, height: diameter)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Today's progress \(Int((clamped * 100).rounded())) percent")
+        .accessibilityLabel("Today's progress \(Int((Double(clamped) * 100).rounded())) percent")
     }
 }
 
@@ -109,7 +109,7 @@ struct LinearProgressBar: View {
     var tint: Color? = nil
     var height: CGFloat = 6
 
-    private var clamped: Double { min(max(fraction, 0), 1) }
+    private var clamped: CGFloat { CGFloat(min(max(fraction, 0), 1)) }
 
     var body: some View {
         GeometryReader { geo in

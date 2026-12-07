@@ -320,7 +320,7 @@ final class WhiteboardState {
         if changed {
             pushHistorySnapshot()
             strokes = next
-            selectedStrokeIDs.subtract(Set(strokes.map(\.id)).symmetricDifference(selectedStrokeIDs))
+            selectedStrokeIDs.formIntersection(Set(strokes.map(\.id)))
             lastAppendedStrokeID = nil
             revision += 1
             saveIfNeeded()
