@@ -21,6 +21,11 @@ public func writeWidgetSnapshot() async {
         return
     }
 
+    guard WidgetSnapshotStore.isAvailable else {
+        Log.widget.error("No shared container: the app was signed without its App Group")
+        return
+    }
+
     @Dependency(\.deckClient) var deckClient
     @Dependency(\.statsClient) var statsClient
 
@@ -43,6 +48,13 @@ public func writeWidgetSnapshot() async {
             WidgetSnapshotStore.removeSnapshots(notIn: Set([0] + decks.map(\.id.rawValue)))
             WidgetCenter.shared.reloadAllTimelines()
         }
+
+        // Publish every deck with its live counts before the per-deck graphs
+        // below. Those take one engine call per deck, and iOS may suspend the
+        // app partway through, which used to leave decks missing from the
+        // widget's deck picker.
+        try publishCounts(decks: decks, rootCounts: rootCountsSource, now: Date())
+        WidgetCenter.shared.reloadAllTimelines()
 
         // 2. Fetch 28-day global stats graph for All Cards
         let globalGraphs = try await statsClient.fetchGraphs("", 28)
@@ -137,6 +149,53 @@ public func writeWidgetSnapshot() async {
     } catch {
         Log.widget.error("Failed: \(error)")
     }
+}
+
+private func publishCounts(decks: [DeckInfo], rootCounts: [DeckCounts], now: Date) throws {
+    let total = WidgetSnapshot.DayCounts(
+        newCount: rootCounts.reduce(0) { $0 + $1.newCount },
+        learnCount: rootCounts.reduce(0) { $0 + $1.learnCount },
+        reviewCount: rootCounts.reduce(0) { $0 + $1.reviewCount }
+    )
+    try WidgetSnapshotStore.write(countsSnapshot(deckId: 0, name: "All Cards", counts: total, now: now))
+    for deck in decks {
+        let counts = WidgetSnapshot.DayCounts(
+            newCount: deck.counts.newCount,
+            learnCount: deck.counts.learnCount,
+            reviewCount: deck.counts.reviewCount
+        )
+        try WidgetSnapshotStore.write(
+            countsSnapshot(deckId: deck.id.rawValue, name: deck.name, counts: counts, now: now)
+        )
+    }
+}
+
+/// The stored snapshot rolled forward to today with fresh due counts. Progress
+/// and mastery keep their last known values until the graphs arrive.
+private func countsSnapshot(
+    deckId: Int64, name: String, counts: WidgetSnapshot.DayCounts, now: Date
+) -> WidgetSnapshot {
+    let stored = WidgetSnapshotStore.read(deckId: deckId)
+    var snapshot = stored?.projectedEntries(now: now).first?.snapshot ?? WidgetSnapshot(
+        deckId: deckId, deckName: name, newCount: 0, learnCount: 0, reviewCount: 0,
+        reviewedToday: 0, streak: 0, lastSevenDays: Array(repeating: 0, count: 7), snapshotDate: now
+    )
+    snapshot.deckName = name
+    snapshot.newCount = counts.newCount
+    snapshot.learnCount = counts.learnCount
+    snapshot.reviewCount = counts.reviewCount
+    snapshot.snapshotDate = now
+    // A forecast counts days from its own day zero, so an older one would be
+    // projected a second time when the widget reads it.
+    snapshot.forecast = stored?.forecast.flatMap { forecast in
+        guard let futureDue = forecast.futureDue,
+              AnkiDay.start(of: now, rolloverHour: forecast.rolloverHour) == forecast.dayZero
+        else { return nil }
+        var updated = forecast
+        updated.days = forecastDays(base: counts, futureDue: futureDue)
+        return updated
+    }
+    return snapshot
 }
 
 private func resolvedCardCounts(_ series: CardCountsSeries) -> CardCountsSeries.Counts {

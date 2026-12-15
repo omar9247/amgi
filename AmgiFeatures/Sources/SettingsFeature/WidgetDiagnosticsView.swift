@@ -75,7 +75,7 @@ struct WidgetDiagnosticsView: View {
             SettingsFootnote(
                 diagnostics.widgetExtensionPresent && diagnostics.containerAccessible
                     ? "Your widget extension and shared App Group container are active. Long-press the Home Screen or Lock Screen to add Amgi widgets."
-                    : "If you sideload with Sideloadly or ESign, ensure app extensions (.appex) are kept and both AmgiApp and AmgiWidget share the same App Group."
+                    : "Widgets can't see your decks in this install. Sign the IPA again, keep its app extension (.appex), and make sure your signing tool or certificate allows App Groups."
             )
         }
     }

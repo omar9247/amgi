@@ -163,28 +163,7 @@ jobs:
           echo "Archive build successful."
 
       - name: Package .app into unsigned .ipa
-        run: |
-          ARCHIVE_PATH="$RUNNER_TEMP/AmgiApp.xcarchive"
-
-          echo "=== Archive contents ==="
-          find "$ARCHIVE_PATH" -maxdepth 3 | head -30
-
-          APP_PATH=$(find "$ARCHIVE_PATH/Products/Applications" -name "*.app" | head -1)
-          echo "Found app: $APP_PATH"
-
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: No .app found in archive"
-            exit 1
-          fi
-
-          mkdir -p /tmp/Payload
-          cp -r "$APP_PATH" /tmp/Payload/
-
-          cd /tmp
-          zip -r AmgiApp-unsigned.ipa Payload
-
-          echo "=== IPA created ==="
-          ls -lh /tmp/AmgiApp-unsigned.ipa
+        run: bash scripts/package-ipa.sh "$RUNNER_TEMP/AmgiApp.xcarchive" /tmp/AmgiApp-unsigned.ipa
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

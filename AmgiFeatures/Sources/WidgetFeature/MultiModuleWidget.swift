@@ -35,6 +35,7 @@ struct MultiModuleWidgetEntry: TimelineEntry {
     var date: Date
     var allCards: WidgetSnapshot
     var modules: [WidgetSnapshot]
+    var issue: WidgetDataIssue? = nil
 }
 
 struct MultiModuleTimelineProvider: AppIntentTimelineProvider {
@@ -42,6 +43,7 @@ struct MultiModuleTimelineProvider: AppIntentTimelineProvider {
     typealias Entry = MultiModuleWidgetEntry
 
     var allSnapshotsProvider: @Sendable () -> [WidgetSnapshot] = { WidgetSnapshotStore.allSnapshots() }
+    var isConnected: @Sendable () -> Bool = { WidgetSnapshotStore.isAvailable }
 
     func placeholder(in context: Context) -> MultiModuleWidgetEntry {
         MultiModuleWidgetEntry(
@@ -68,18 +70,27 @@ struct MultiModuleTimelineProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: AmgiMultiModuleIntent, in context: Context) async -> MultiModuleWidgetEntry {
-        if context.isPreview {
-            return placeholder(in: context)
-        }
-        return makeEntry(for: configuration, now: Date()) ?? placeholder(in: context)
+        let now = Date()
+        if let entry = makeEntry(for: configuration, now: now) { return entry }
+        // Only the widget gallery may show sample numbers.
+        return context.isPreview ? placeholder(in: context) : issueEntry(now: now)
     }
 
     func timeline(for configuration: AmgiMultiModuleIntent, in context: Context) async -> Timeline<MultiModuleWidgetEntry> {
         let now = Date()
         guard let entry = makeEntry(for: configuration, now: now) else {
-            return Timeline(entries: [placeholder(in: context)], policy: .after(now.addingTimeInterval(3600)))
+            return Timeline(entries: [issueEntry(now: now)], policy: .after(now.addingTimeInterval(3600)))
         }
         return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(3600)))
+    }
+
+    private func issueEntry(now: Date) -> MultiModuleWidgetEntry {
+        MultiModuleWidgetEntry(
+            date: now,
+            allCards: .placeholder,
+            modules: [],
+            issue: .current(isConnected: isConnected())
+        )
     }
 
     func makeEntry(for configuration: AmgiMultiModuleIntent, now: Date) -> MultiModuleWidgetEntry? {
@@ -128,10 +139,22 @@ private struct MultiModuleWidgetEntryView: View {
 
     var body: some View {
         let palette = ThemeManager.shared.palette(for: colorScheme)
+        Group {
+            if let issue = entry.issue {
+                WidgetIssueView(issue: issue)
+            } else {
+                modules(palette: palette)
+            }
+        }
+        .containerBackground(palette.surface, for: .widget)
+        .environment(\.palette, palette)
+    }
+
+    private func modules(palette: Palette) -> some View {
         let rowLimit = family == .systemLarge ? 5 : 3
         let rows = Array(entry.modules.prefix(rowLimit))
 
-        VStack(alignment: .leading, spacing: AmgiSpacing.sm) {
+        return VStack(alignment: .leading, spacing: AmgiSpacing.sm) {
             // Header: All Cards summary link
             Link(destination: URL(string: "amgi://review?deckId=0")!) {
                 HStack(spacing: AmgiSpacing.sm) {
@@ -179,8 +202,6 @@ private struct MultiModuleWidgetEntryView: View {
         }
         .padding(AmgiSpacing.md + 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .containerBackground(palette.surface, for: .widget)
-        .environment(\.palette, palette)
     }
 }
 

@@ -10,27 +10,32 @@ import AppCore
 import CoreGraphics
 import Foundation
 import Observation
+import PencilKit
 
+/// Tool settings, history and per-card ink for the whiteboard.
+///
+/// The ink itself is deliberately not observed. While the pen is down
+/// PencilKit owns it, and nothing in SwiftUI should re-render because a stroke
+/// was added; views watch the small flags (`canUndo`, `hasStrokes`) instead.
 @Observable
 @MainActor
 final class WhiteboardState {
-    var isOpen: Bool
+    var isOpen: Bool {
+        didSet {
+            guard !isOpen else { return }
+            isMenuOpen = false
+            isZoomed = false
+        }
+    }
     var isInkHidden: Bool = false
+    /// Whether the tools are fanned out around the bubble.
+    var isMenuOpen: Bool = false
 
     var selectedTool: WhiteboardTool {
         didSet { defaults.set(selectedTool.rawValue, forKey: WhiteboardPreferences.Keys.selectedTool) }
     }
-
     var penStyle: WhiteboardInkStyle {
-        didSet {
-            let safe = penStyle.isHighlighter ? .fountain : penStyle
-            if safe != penStyle { penStyle = safe; return }
-            defaults.set(safe.rawValue, forKey: WhiteboardPreferences.Keys.inkStyle)
-        }
-    }
-
-    var stability: Double {
-        didSet { defaults.set(stability, forKey: WhiteboardPreferences.Keys.stability) }
+        didSet { defaults.set(penStyle.rawValue, forKey: WhiteboardPreferences.Keys.inkStyle) }
     }
     var strokeWidth: Double {
         didSet { defaults.set(strokeWidth, forKey: WhiteboardPreferences.Keys.strokeWidth) }
@@ -62,16 +67,13 @@ final class WhiteboardState {
     var persistPerCard: Bool {
         didSet {
             defaults.set(persistPerCard, forKey: WhiteboardPreferences.Keys.persistPerCard)
-            if persistPerCard, let activeCardId {
-                WhiteboardAnnotationStore.save(strokes, for: activeCardId)
-            }
+            needsSave = persistPerCard && hasStrokes
+            saveNow()
         }
     }
 
-    // Floating bubble & expandable GoodNotes bar state
-    var isToolbarExpanded: Bool {
-        didSet { defaults.set(isToolbarExpanded, forKey: WhiteboardPreferences.Keys.toolbarExpanded) }
-    }
+    /// Which screen edge the bubble rests on (0 = left, 1 = right), and how far
+    /// down, as a fraction of the card area.
     var bubbleNormalizedX: Double {
         didSet { defaults.set(bubbleNormalizedX, forKey: WhiteboardPreferences.Keys.bubblePositionX) }
     }
@@ -79,45 +81,38 @@ final class WhiteboardState {
         didSet { defaults.set(bubbleNormalizedY, forKey: WhiteboardPreferences.Keys.bubblePositionY) }
     }
 
-    // Document strokes & full history stack
-    var strokes: [InkStroke] = []
-    private var undoHistory: [[InkStroke]] = []
-    private var redoHistory: [[InkStroke]] = []
+    // Ink and history. `PKDrawing` is copy-on-write, so snapshots are cheap.
+    @ObservationIgnored private(set) var drawing = PKDrawing()
+    @ObservationIgnored private var undoHistory: [PKDrawing] = []
+    @ObservationIgnored private var redoHistory: [PKDrawing] = []
     private static let maxHistoryDepth = 60
 
-    private(set) var revision: Int = 0
-    private(set) var lastAppendedStrokeID: UUID?
-    private(set) var activeCardId: CardID?
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    private(set) var hasStrokes = false
 
-    // Lasso selection
-    var selectedStrokeIDs: Set<UUID> = []
-    var selectionCanvasBounds: CGRect = .zero
+    /// Bumped only when the canvas must load `drawing` (undo, redo, clear, new
+    /// card), never for strokes that came from the canvas itself.
+    private(set) var revision = 0
 
-    // Canvas zoom tracking
-    var canvasZoomScale: CGFloat = 1.0
-    private(set) var resetZoomRequestID: Int = 0
+    /// Width `drawing`'s coordinates are expressed in, and the width of the
+    /// canvas on screen (0 until it has been laid out once).
+    @ObservationIgnored private var drawingWidth: CGFloat = 0
+    @ObservationIgnored private var canvasWidth: CGFloat = 0
 
+    var isZoomed = false
+    private(set) var resetZoomRequestID = 0
+
+    @ObservationIgnored private var activeCardId: CardID?
+    @ObservationIgnored private var needsSave = false
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private let defaults: UserDefaults
 
     // MARK: - Computed
 
-    var isOverlayVisible: Bool { isOpen || alwaysShowBubble }
-    var isCanvasReceivingTouches: Bool { isOpen && selectedTool != .pan }
-    var isDrawingActive: Bool {
-        get { isOpen && selectedTool != .pan }
-        set {
-            if newValue {
-                if selectedTool == .pan { selectedTool = .pen }
-            } else {
-                selectedTool = .pan
-            }
-        }
-    }
-
-    var isEraserSelected: Bool {
-        get { selectedTool == .eraser }
-        set { selectedTool = newValue ? .eraser : .pen }
-    }
+    var isBubbleVisible: Bool { isOpen || alwaysShowBubble }
+    var isCanvasReceivingTouches: Bool { isOpen && selectedTool != .pan && !isInkHidden }
+    var isDrawingActive: Bool { isCanvasReceivingTouches }
 
     var inkStyle: WhiteboardInkStyle {
         selectedTool == .highlighter ? .highlighter : penStyle
@@ -149,395 +144,217 @@ final class WhiteboardState {
         WhiteboardInkColor.resolved(activeColorId, forHighlighter: selectedTool == .highlighter)
     }
 
-    var penSwatch: WhiteboardInkColor {
-        WhiteboardInkColor.resolved(penColorId, forHighlighter: false)
+    var toolConfiguration: WhiteboardToolConfiguration {
+        WhiteboardToolConfiguration(
+            tool: selectedTool,
+            style: inkStyle,
+            colorId: activeColorId,
+            width: activeWidth,
+            eraserMode: eraserMode
+        )
     }
-
-    var highlighterSwatch: WhiteboardInkColor {
-        WhiteboardInkColor.resolved(highlighterColorId, forHighlighter: true)
-    }
-
-    var canUndo: Bool { !undoHistory.isEmpty }
-    var canRedo: Bool { !redoHistory.isEmpty }
-    var hasStrokes: Bool { !strokes.isEmpty }
-    var hasSelection: Bool { !selectedStrokeIDs.isEmpty }
 
     // MARK: - Init
 
     init(defaults: UserDefaults = .standard) {
+        typealias Keys = WhiteboardPreferences.Keys
         self.defaults = defaults
-        let openByDefault = defaults.bool(forKey: WhiteboardPreferences.Keys.enabledByDefault)
-        self.isOpen = openByDefault
-        self.alwaysShowBubble = defaults.bool(forKey: WhiteboardPreferences.Keys.alwaysShowBubble)
 
-        let storedStyle = defaults.string(forKey: WhiteboardPreferences.Keys.inkStyle)
-            .flatMap(WhiteboardInkStyle.init(rawValue:)) ?? .fountain
-        self.penStyle = storedStyle.isHighlighter ? .fountain : storedStyle
-
-        if let toolRaw = defaults.string(forKey: WhiteboardPreferences.Keys.selectedTool),
-           let tool = WhiteboardTool(rawValue: toolRaw) {
-            self.selectedTool = tool
-        } else {
-            self.selectedTool = storedStyle == .highlighter ? .highlighter : .pen
+        func flag(_ key: String, default fallback: Bool) -> Bool {
+            defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
+        }
+        func number(_ key: String, default fallback: Double) -> Double {
+            defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
+        }
+        func choice<Choice: RawRepresentable>(_ key: String, default fallback: Choice) -> Choice
+        where Choice.RawValue == String {
+            defaults.string(forKey: key).flatMap(Choice.init(rawValue:)) ?? fallback
         }
 
-        if defaults.object(forKey: WhiteboardPreferences.Keys.stability) != nil {
-            self.stability = min(max(defaults.double(forKey: WhiteboardPreferences.Keys.stability), 0), 1)
-        } else {
-            self.stability = 0.45
-        }
+        isOpen = flag(Keys.enabledByDefault, default: false)
+        alwaysShowBubble = flag(Keys.alwaysShowBubble, default: true)
 
-        let penW = defaults.double(forKey: WhiteboardPreferences.Keys.strokeWidth)
-        self.strokeWidth = penW > 0 ? penW : 3.0
-        let hiW = defaults.double(forKey: WhiteboardPreferences.Keys.highlighterWidth)
-        self.highlighterWidth = hiW > 0 ? hiW : 18.0
+        let storedStyle = choice(Keys.inkStyle, default: WhiteboardInkStyle.fountain)
+        penStyle = storedStyle.isHighlighter ? .fountain : storedStyle
+        selectedTool = choice(Keys.selectedTool, default: WhiteboardTool.pen)
 
-        self.penColorId = defaults.string(forKey: WhiteboardPreferences.Keys.inkColorId)
-            ?? WhiteboardInkColor.adaptive.rawValue
-        self.highlighterColorId = defaults.string(forKey: WhiteboardPreferences.Keys.highlighterColorId)
+        strokeWidth = number(Keys.strokeWidth, default: 3)
+        highlighterWidth = number(Keys.highlighterWidth, default: 18)
+        penColorId = defaults.string(forKey: Keys.inkColorId) ?? WhiteboardInkColor.adaptive.rawValue
+        highlighterColorId = defaults.string(forKey: Keys.highlighterColorId)
             ?? WhiteboardInkColor.highlightYellow.rawValue
 
-        self.stylusOnly = defaults.bool(forKey: WhiteboardPreferences.Keys.stylusOnly)
-        if defaults.object(forKey: WhiteboardPreferences.Keys.holdToSnapShapes) != nil {
-            self.holdToSnapShapes = defaults.bool(forKey: WhiteboardPreferences.Keys.holdToSnapShapes)
-        } else {
-            self.holdToSnapShapes = true
-        }
+        stylusOnly = flag(Keys.stylusOnly, default: false)
+        holdToSnapShapes = flag(Keys.holdToSnapShapes, default: true)
+        eraserMode = choice(Keys.eraserMode, default: WhiteboardEraserMode.stroke)
+        backgroundMode = choice(Keys.backgroundMode, default: WhiteboardBackgroundMode.transparent)
+        persistPerCard = flag(Keys.persistPerCard, default: false)
 
-        self.eraserMode = defaults.string(forKey: WhiteboardPreferences.Keys.eraserMode)
-            .flatMap(WhiteboardEraserMode.init(rawValue:)) ?? .stroke
-        self.backgroundMode = defaults.string(forKey: WhiteboardPreferences.Keys.backgroundMode)
-            .flatMap(WhiteboardBackgroundMode.init(rawValue:)) ?? .transparent
-        self.persistPerCard = defaults.bool(forKey: WhiteboardPreferences.Keys.persistPerCard)
-
-        if defaults.object(forKey: WhiteboardPreferences.Keys.toolbarExpanded) != nil {
-            self.isToolbarExpanded = defaults.bool(forKey: WhiteboardPreferences.Keys.toolbarExpanded)
-        } else {
-            self.isToolbarExpanded = true
-        }
-
-        if defaults.object(forKey: WhiteboardPreferences.Keys.bubblePositionX) != nil {
-            self.bubbleNormalizedX = min(max(defaults.double(forKey: WhiteboardPreferences.Keys.bubblePositionX), 0.05), 0.95)
-        } else {
-            self.bubbleNormalizedX = 0.88
-        }
-        if defaults.object(forKey: WhiteboardPreferences.Keys.bubblePositionY) != nil {
-            self.bubbleNormalizedY = min(max(defaults.double(forKey: WhiteboardPreferences.Keys.bubblePositionY), 0.08), 0.92)
-        } else {
-            self.bubbleNormalizedY = 0.14
-        }
+        bubbleNormalizedX = number(Keys.bubblePositionX, default: 1) < 0.5 ? 0 : 1
+        bubbleNormalizedY = min(max(number(Keys.bubblePositionY, default: 0.5), 0), 1)
     }
 
     // MARK: - Controls
 
     func toggleOpen() {
-        isOpen.toggle()
         if isOpen {
-            if selectedTool == .pan { selectedTool = .pen }
-            isInkHidden = false
-            isToolbarExpanded = true
+            isOpen = false
         } else {
-            clearSelection()
+            open()
         }
     }
 
-    func openFromBubble() {
+    /// Opens ready to write: one tap on the bubble and the pen works.
+    func open() {
         isOpen = true
         isInkHidden = false
-        if selectedTool == .pan { selectedTool = .pen }
-        isToolbarExpanded = true
+        if selectedTool != .pen && selectedTool != .highlighter {
+            selectedTool = .pen
+        }
     }
 
     func selectTool(_ tool: WhiteboardTool) {
-        if tool != .lasso {
-            clearSelection()
-        }
         selectedTool = tool
-        if !isOpen && tool != .pan {
-            isOpen = true
-        }
+        if tool != .pan { isInkHidden = false }
     }
 
     func selectStyle(_ style: WhiteboardInkStyle) {
-        if style == .highlighter {
-            selectedTool = .highlighter
+        if style.isHighlighter {
+            selectTool(.highlighter)
         } else {
             penStyle = style
-            selectedTool = .pen
+            selectTool(.pen)
         }
-        clearSelection()
     }
 
     func toggleEraser() {
-        selectedTool = (selectedTool == .eraser) ? .pen : .eraser
-        clearSelection()
+        selectTool(selectedTool == .eraser ? .pen : .eraser)
     }
 
     func resetZoom() {
-        canvasZoomScale = 1.0
         resetZoomRequestID += 1
     }
 
-    // MARK: - Stroke Mutations & History
+    // MARK: - Canvas
 
-    private func pushHistorySnapshot() {
-        undoHistory.append(strokes)
+    /// The canvas reports the ink after the pen, eraser or lasso changed it.
+    /// `startsNewStep` is false while one eraser drag is still going, so the
+    /// whole drag undoes at once.
+    func canvasDidChange(to next: PKDrawing, startsNewStep: Bool) {
+        if startsNewStep { recordHistory() }
+        drawing = next
+        drawingDidChange()
+    }
+
+    /// Swaps the stroke just drawn for its snapped shape within the same undo step.
+    func replaceWithSnappedShape(_ next: PKDrawing) {
+        drawing = next
+        drawingDidChange()
+    }
+
+    /// Rescales the ink to the canvas's width. Height is ignored on purpose:
+    /// it changes whenever the answer buttons appear, and stretching to it
+    /// would distort the handwriting. Returns whether the ink changed.
+    func canvasWidthDidChange(_ width: CGFloat) -> Bool {
+        canvasWidth = width
+        let previous = drawingWidth
+        drawingWidth = width
+        guard previous >= 1, abs(previous - width) > 0.5 else { return false }
+        let scale = width / previous
+        let transform = CGAffineTransform(scaleX: scale, y: scale)
+        drawing = drawing.transformed(using: transform)
+        undoHistory = undoHistory.map { $0.transformed(using: transform) }
+        redoHistory = redoHistory.map { $0.transformed(using: transform) }
+        return true
+    }
+
+    // MARK: - History
+
+    func undo() {
+        guard let previous = undoHistory.popLast() else { return }
+        redoHistory.append(drawing)
+        load(previous)
+    }
+
+    func redo() {
+        guard let next = redoHistory.popLast() else { return }
+        undoHistory.append(drawing)
+        load(next)
+    }
+
+    func clear() {
+        guard hasStrokes else { return }
+        recordHistory()
+        load(PKDrawing())
+    }
+
+    private func recordHistory() {
+        undoHistory.append(drawing)
         if undoHistory.count > Self.maxHistoryDepth {
             undoHistory.removeFirst(undoHistory.count - Self.maxHistoryDepth)
         }
         redoHistory.removeAll()
     }
 
-    func commitStroke(_ stroke: InkStroke) {
-        guard !stroke.samples.isEmpty else { return }
-        pushHistorySnapshot()
-        strokes.append(stroke)
-        lastAppendedStrokeID = stroke.id
+    private func load(_ next: PKDrawing) {
+        drawing = next
         revision += 1
-        saveIfNeeded()
+        drawingDidChange()
     }
 
-    func erase(at point: CGPoint, in canvasSize: CGSize) {
-        guard !strokes.isEmpty else { return }
-        var next = strokes
-        var changed = false
-        switch eraserMode {
-        case .stroke:
-            let before = next.count
-            next.removeAll { WhiteboardInkGeometry.hitTest(stroke: $0, point: point, in: canvasSize) }
-            changed = next.count != before
-        case .pixel:
-            var rebuilt: [InkStroke] = []
-            rebuilt.reserveCapacity(next.count)
-            for stroke in next {
-                let split = WhiteboardInkGeometry.splitStroke(stroke, erasingAt: point, radius: 14, in: canvasSize)
-                if split.count != 1 || split.first?.id != stroke.id {
-                    changed = true
-                }
-                rebuilt.append(contentsOf: split)
-            }
-            if changed { next = rebuilt }
-        }
-        if changed {
-            pushHistorySnapshot()
-            strokes = next
-            selectedStrokeIDs.formIntersection(Set(strokes.map(\.id)))
-            lastAppendedStrokeID = nil
-            revision += 1
-            saveIfNeeded()
-        }
+    private func drawingDidChange() {
+        refreshFlags()
+        scheduleSave()
     }
 
-    /// Used by continuous eraser drag so one erase gesture becomes a single undo step.
-    func eraseDuringDrag(
-        at point: CGPoint,
-        in canvasSize: CGSize,
-        hasPushedCheckpoint: inout Bool
-    ) {
-        guard !strokes.isEmpty else { return }
-        var next = strokes
-        var changed = false
-        switch eraserMode {
-        case .stroke:
-            let before = next.count
-            next.removeAll { WhiteboardInkGeometry.hitTest(stroke: $0, point: point, in: canvasSize) }
-            changed = next.count != before
-        case .pixel:
-            var rebuilt: [InkStroke] = []
-            rebuilt.reserveCapacity(next.count)
-            for stroke in next {
-                let split = WhiteboardInkGeometry.splitStroke(stroke, erasingAt: point, radius: 14, in: canvasSize)
-                if split.count != 1 || split.first?.id != stroke.id {
-                    changed = true
-                }
-                rebuilt.append(contentsOf: split)
-            }
-            if changed { next = rebuilt }
-        }
-        if changed {
-            if !hasPushedCheckpoint {
-                pushHistorySnapshot()
-                hasPushedCheckpoint = true
-            }
-            strokes = next
-            lastAppendedStrokeID = nil
-            revision += 1
-            saveIfNeeded()
-        }
+    /// Writes only real changes, so a stroke doesn't invalidate the views
+    /// watching these flags.
+    private func refreshFlags() {
+        let undoable = !undoHistory.isEmpty
+        let redoable = !redoHistory.isEmpty
+        let inked = !drawing.strokes.isEmpty
+        if canUndo != undoable { canUndo = undoable }
+        if canRedo != redoable { canRedo = redoable }
+        if hasStrokes != inked { hasStrokes = inked }
     }
 
-    func undo() {
-        guard let previous = undoHistory.popLast() else { return }
-        redoHistory.append(strokes)
-        strokes = previous
-        clearSelection()
-        lastAppendedStrokeID = nil
-        revision += 1
-        saveIfNeeded()
-    }
-
-    func redo() {
-        guard let next = redoHistory.popLast() else { return }
-        undoHistory.append(strokes)
-        strokes = next
-        clearSelection()
-        lastAppendedStrokeID = nil
-        revision += 1
-        saveIfNeeded()
-    }
-
-    func clear() {
-        guard !strokes.isEmpty else { return }
-        pushHistorySnapshot()
-        strokes.removeAll()
-        clearSelection()
-        lastAppendedStrokeID = nil
-        revision += 1
-        saveIfNeeded()
-    }
-
-    // MARK: - Lasso Selection Operations
-
-    func selectStrokes(in polygon: [CGPoint], canvasSize: CGSize) {
-        let matched = Set(
-            strokes
-                .filter { WhiteboardInkGeometry.strokeIntersectsLasso($0, polygon: polygon, in: canvasSize) }
-                .map(\.id)
-        )
-        selectedStrokeIDs = matched
-        updateSelectionBounds(in: canvasSize)
-    }
-
-    func selectStroke(at point: CGPoint, canvasSize: CGSize) {
-        if let hit = strokes.last(where: { WhiteboardInkGeometry.hitTest(stroke: $0, point: point, in: canvasSize) }) {
-            selectedStrokeIDs = [hit.id]
-        } else {
-            selectedStrokeIDs.removeAll()
-        }
-        updateSelectionBounds(in: canvasSize)
-    }
-
-    func clearSelection() {
-        guard !selectedStrokeIDs.isEmpty || selectionCanvasBounds != .zero else { return }
-        selectedStrokeIDs.removeAll()
-        selectionCanvasBounds = .zero
-    }
-
-    func updateSelectionBounds(in canvasSize: CGSize) {
-        guard !selectedStrokeIDs.isEmpty else {
-            selectionCanvasBounds = .zero
-            return
-        }
-        var union = CGRect.null
-        for stroke in strokes where selectedStrokeIDs.contains(stroke.id) {
-            union = union.union(stroke.boundingBox(in: canvasSize))
-        }
-        selectionCanvasBounds = union.isNull ? .zero : union.insetBy(dx: -6, dy: -6)
-    }
-
-    func beginSelectionTransform() {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        pushHistorySnapshot()
-    }
-
-    func translateSelection(by delta: CGSize, in canvasSize: CGSize) {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        for i in strokes.indices where selectedStrokeIDs.contains(strokes[i].id) {
-            strokes[i] = strokes[i].translated(by: delta, in: canvasSize)
-        }
-        lastAppendedStrokeID = nil
-        revision += 1
-        updateSelectionBounds(in: canvasSize)
-    }
-
-    func scaleSelection(by factor: CGFloat, around anchor: CGPoint, in canvasSize: CGSize) {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        for i in strokes.indices where selectedStrokeIDs.contains(strokes[i].id) {
-            strokes[i] = strokes[i].scaled(by: factor, around: anchor, in: canvasSize)
-        }
-        lastAppendedStrokeID = nil
-        revision += 1
-        updateSelectionBounds(in: canvasSize)
-    }
-
-    func applyResizedStrokes(_ updatedByID: [UUID: InkStroke], in canvasSize: CGSize) {
-        guard !updatedByID.isEmpty else { return }
-        for i in strokes.indices {
-            if let updated = updatedByID[strokes[i].id] {
-                strokes[i] = updated
-            }
-        }
-        lastAppendedStrokeID = nil
-        revision += 1
-        updateSelectionBounds(in: canvasSize)
-    }
-
-    func endSelectionTransform() {
-        saveIfNeeded()
-    }
-
-    func recolorSelection(to colorId: String) {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        pushHistorySnapshot()
-        for i in strokes.indices where selectedStrokeIDs.contains(strokes[i].id) {
-            strokes[i].colorId = colorId
-        }
-        lastAppendedStrokeID = nil
-        revision += 1
-        saveIfNeeded()
-    }
-
-    func duplicateSelection(in canvasSize: CGSize) {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        let selected = strokes.filter { selectedStrokeIDs.contains($0.id) }
-        guard !selected.isEmpty else { return }
-        pushHistorySnapshot()
-        var newIDs: Set<UUID> = []
-        for s in selected {
-            var copy = s.translated(by: CGSize(width: 18, height: 18), in: canvasSize)
-            copy.id = UUID()
-            strokes.append(copy)
-            newIDs.insert(copy.id)
-        }
-        selectedStrokeIDs = newIDs
-        lastAppendedStrokeID = nil
-        revision += 1
-        updateSelectionBounds(in: canvasSize)
-        saveIfNeeded()
-    }
-
-    func deleteSelection() {
-        guard !selectedStrokeIDs.isEmpty else { return }
-        pushHistorySnapshot()
-        strokes.removeAll { selectedStrokeIDs.contains($0.id) }
-        clearSelection()
-        lastAppendedStrokeID = nil
-        revision += 1
-        saveIfNeeded()
-    }
-
-    // MARK: - Card Lifecycle
+    // MARK: - Card lifecycle
 
     func switchToCard(_ cardId: CardID?) {
         guard cardId != activeCardId else { return }
-        if persistPerCard, let prev = activeCardId {
-            WhiteboardAnnotationStore.save(strokes, for: prev)
-        }
+        saveNow()
         activeCardId = cardId
         undoHistory.removeAll()
         redoHistory.removeAll()
-        clearSelection()
-        lastAppendedStrokeID = nil
-        if persistPerCard, let cardId {
-            strokes = WhiteboardAnnotationStore.load(cardId: cardId)
-        } else {
-            strokes.removeAll()
+
+        drawing = PKDrawing()
+        drawingWidth = canvasWidth
+        if persistPerCard, let cardId, let saved = WhiteboardAnnotationStore.load(cardId: cardId) {
+            drawing = saved.drawing
+            drawingWidth = saved.canvasWidth
+            if canvasWidth >= 1 { _ = canvasWidthDidChange(canvasWidth) }
         }
         revision += 1
+        refreshFlags()
     }
 
-    private func saveIfNeeded() {
-        guard persistPerCard, let activeCardId else { return }
-        WhiteboardAnnotationStore.save(strokes, for: activeCardId)
+    private func scheduleSave() {
+        guard persistPerCard, activeCardId != nil else { return }
+        needsSave = true
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            self?.saveNow()
+        }
+    }
+
+    /// Writes pending ink immediately: on card change, close and backgrounding.
+    func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard needsSave, persistPerCard, let activeCardId else { return }
+        needsSave = false
+        WhiteboardAnnotationStore.save(drawing, canvasWidth: drawingWidth, for: activeCardId)
     }
 }

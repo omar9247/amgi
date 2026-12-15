@@ -81,12 +81,22 @@ struct WidgetSnapshotTimelineTests {
     }
 
     @Test
-    func noSnapshotsYieldsPlaceholderAndBacksOffAnHour() throws {
-        let fixture = try Fixture(deckIDs: [])
+    func realDecksCarryNoIssue() throws {
+        let fixture = try Fixture(deckIDs: [0, 42])
         defer { fixture.cleanup() }
         let timeline = fixture.provider.timeline(for: fixture.intent, now: fixture.now)
+        #expect(timeline.entries.allSatisfy { $0.issue == nil })
+    }
+
+    @Test(arguments: [(true, WidgetDataIssue.noDecksYet), (false, WidgetDataIssue.notConnected)])
+    func noSnapshotsReportsWhyAndBacksOffAnHour(isConnected: Bool, issue: WidgetDataIssue) throws {
+        let fixture = try Fixture(deckIDs: [])
+        defer { fixture.cleanup() }
+        var provider = fixture.provider
+        provider.isConnected = { isConnected }
+        let timeline = provider.timeline(for: fixture.intent, now: fixture.now)
         #expect(timeline.entries.count == 1)
-        #expect(timeline.entries.first?.snapshot.reviewCount == WidgetSnapshot.placeholder.reviewCount)
+        #expect(timeline.entries.first?.issue == issue)
         #expect(timeline.policy == .after(fixture.now.addingTimeInterval(3600)))
     }
 }

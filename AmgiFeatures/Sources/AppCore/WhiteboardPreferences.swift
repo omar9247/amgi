@@ -118,7 +118,6 @@ public enum WhiteboardPreferences {
         public static let alwaysShowBubble = "whiteboard_pref_always_show_bubble"
         public static let selectedTool = "whiteboard_pref_selected_tool"
         public static let inkStyle = "whiteboard_pref_ink_style"
-        public static let stability = "whiteboard_pref_stability"
         public static let strokeWidth = "whiteboard_pref_stroke_width"
         public static let highlighterWidth = "whiteboard_pref_highlighter_width"
         public static let inkColorId = "whiteboard_pref_ink_color_id"
@@ -130,6 +129,5 @@ public enum WhiteboardPreferences {
         public static let persistPerCard = "whiteboard_pref_persist_per_card"
         public static let bubblePositionX = "whiteboard_pref_bubble_x"
         public static let bubblePositionY = "whiteboard_pref_bubble_y"
-        public static let toolbarExpanded = "whiteboard_pref_toolbar_expanded"
     }
 }

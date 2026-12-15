@@ -35,13 +35,10 @@ struct ReviewSettingsView: View {
     private var whiteboardEnabledByDefault: Bool = false
 
     @Shared(.appStorage(WhiteboardPreferences.Keys.alwaysShowBubble))
-    private var whiteboardAlwaysShowBubble: Bool = false
+    private var whiteboardAlwaysShowBubble: Bool = true
 
     @Shared(.appStorage(WhiteboardPreferences.Keys.inkStyle))
     private var whiteboardInkStyleRaw: String = WhiteboardInkStyle.fountain.rawValue
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.stability))
-    private var whiteboardStability: Double = 0.45
 
     @Shared(.appStorage(WhiteboardPreferences.Keys.holdToSnapShapes))
     private var whiteboardHoldToSnapShapes: Bool = true
@@ -144,7 +141,7 @@ struct ReviewSettingsView: View {
                 )
                 SettingsSeparator()
                 SettingsToggleRow(
-                    title: "Always show movable bubble",
+                    title: "Show whiteboard bubble",
                     systemImage: "bubble.circle",
                     tone: .accent,
                     isOn: Binding($whiteboardAlwaysShowBubble)
@@ -160,21 +157,6 @@ struct ReviewSettingsView: View {
                         Text(style.displayName).tag(style.rawValue)
                     }
                 }
-                SettingsSeparator()
-                VStack(alignment: .leading, spacing: AmgiSpacing.xs) {
-                    HStack {
-                        Text("Ink stability")
-                            .amgiFont(.body)
-                            .foregroundStyle(palette.textPrimary)
-                        Spacer()
-                        Text("\(Int((whiteboardStability * 100).rounded()))%")
-                            .amgiFont(.captionBold, .monospaced)
-                            .foregroundStyle(palette.accent)
-                    }
-                    Slider(value: Binding($whiteboardStability), in: 0...1, step: 0.05)
-                }
-                .padding(.horizontal, AmgiSpacing.lg)
-                .padding(.vertical, AmgiSpacing.sm)
                 SettingsSeparator()
                 SettingsToggleRow(
                     title: "Hold-to-snap geometric shapes",
@@ -210,8 +192,6 @@ struct ReviewSettingsView: View {
             }
         }
     }
-
-    @Environment(\.palette) private var palette
 }
 
 #if DEBUG

@@ -9,203 +9,236 @@
 import AppCore
 import CoreGraphics
 import Foundation
-import QuartzCore
+import PencilKit
 import SwiftUI
+import Theme
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
-/// SwiftUI wrapper around the high-frequency 240Hz UIKit ink canvas with
-/// hardware-composited live stroke layer, filled Catmull-Rom ribbon ink,
-/// Hold-to-Snap shapes, Lasso selection, and 2-finger zoom/pan/undo.
+/// The whiteboard's ink surface: PencilKit, Apple's Metal ink engine, over an
+/// optional paper background.
 struct WhiteboardCanvasView: UIViewRepresentable {
     let state: WhiteboardState
     @Environment(\.colorScheme) private var colorScheme
 
     func makeUIView(context: Context) -> WhiteboardCanvasUIView {
-        let view = WhiteboardCanvasUIView()
-        view.state = state
-        return view
+        WhiteboardCanvasUIView(state: state)
     }
 
     func updateUIView(_ uiView: WhiteboardCanvasUIView, context: Context) {
-        uiView.state = state
-        uiView.isDarkMode = colorScheme == .dark
-        uiView.isDrawingActive = state.isCanvasReceivingTouches
-        uiView.isInkHidden = state.isInkHidden
-        uiView.stylusOnly = state.stylusOnly
-        uiView.holdToSnapShapes = state.holdToSnapShapes
-        uiView.backgroundMode = state.backgroundMode
-        uiView.syncCommittedStrokes(
-            state.strokes,
-            revision: state.revision,
-            lastAppendedID: state.lastAppendedStrokeID
-        )
-        uiView.syncSelection(
-            selectedIDs: state.selectedStrokeIDs,
-            bounds: state.selectionCanvasBounds
-        )
-        uiView.syncResetZoom(requestID: state.resetZoomRequestID)
+        uiView.update(isDarkMode: colorScheme == .dark)
     }
 }
 
 /// Exempt in `DesignConformanceTests`: this is a UIKit drawing canvas whose
 /// ink/grid fills are drawing state rather than app chrome.
-final class WhiteboardCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
-    weak var state: WhiteboardState?
-
-    var isDarkMode: Bool = false {
-        didSet {
-            if oldValue != isDarkMode {
-                paperView.isDarkMode = isDarkMode
-                invalidateBackingImage()
-            }
-        }
-    }
-    var isDrawingActive: Bool = true {
-        didSet {
-            isUserInteractionEnabled = isDrawingActive
-            if !isDrawingActive {
-                cancelActiveTouchIfNeeded()
-            }
-        }
-    }
-    var isInkHidden: Bool = false {
-        didSet {
-            if oldValue != isInkHidden {
-                committedImageView.isHidden = isInkHidden
-                liveStrokeLayer.isHidden = isInkHidden
-                lassoSelectionLayer.isHidden = isInkHidden
-            }
-        }
-    }
-    var stylusOnly: Bool = false
-    var holdToSnapShapes: Bool = true
-    var backgroundMode: WhiteboardBackgroundMode = .transparent {
-        didSet {
-            if oldValue != backgroundMode {
-                paperView.backgroundMode = backgroundMode
-            }
-        }
-    }
-
-    private let contentContainer = UIView()
+final class WhiteboardCanvasUIView: UIView, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
+    private let state: WhiteboardState
     private let paperView = WhiteboardPaperView()
-    private let committedImageView = UIImageView()
-    private let liveStrokeLayer = CAShapeLayer()
-    private let lassoMarqueeLayer = CAShapeLayer()
-    private let lassoSelectionLayer = CAShapeLayer()
-    private let lassoHandleLayer = CAShapeLayer()
+    private let canvas = WhiteboardInkCanvas()
+    private let holdObserver = PenHoldObserver()
+    private let feedbackGenerator = UISelectionFeedbackGenerator()
 
-    private var committedStrokes: [InkStroke] = []
-    private var lastSyncedRevision: Int = -1
-    private var cachedBackingImage: UIImage?
-    private var cachedSize: CGSize = .zero
+    private var laidOutSize: CGSize = .zero
+    private var loadedRevision: Int?
+    private var handledZoomReset: Int
+    private var appliedTool: WhiteboardToolConfiguration?
 
-    // Zoom & pan state
-    private var zoomScale: CGFloat = 1.0
-    private var panOffset: CGPoint = .zero
-    private var lastResetZoomRequestID: Int = 0
+    private var isLoadingDrawing = false
+    private var didRecordEraserStep = false
 
-    // Active stroke state
-    private var activeTouch: UITouch?
-    private var activeStabilizer: WhiteboardStrokeStabilizer?
-    private var activeSamples: [InkSample] = []
-    private var predictedTailSamples: [InkSample] = []
-    private var isErasingDrag = false
-    private var hasPushedEraseCheckpoint = false
-
-    // Hold-to-Snap Shapes state
-    private var snapTimer: Timer?
-    private var snapAnchorPoint: CGPoint = .zero
-    private var activeSnappedResult: WhiteboardShapeSnapper.SnapResult?
-    private var snapInitialTouchPoint: CGPoint = .zero
-    private lazy var feedbackGenerator = UISelectionFeedbackGenerator()
-
-    // Lasso state
-    private enum LassoInteraction {
-        case drawingMarquee
-        case moving(lastPoint: CGPoint)
-        case resizing(anchor: CGPoint, initialDist: CGFloat, initialStrokes: [InkStroke])
-    }
-    private var lassoInteraction: LassoInteraction?
-    private var lassoPoints: [CGPoint] = []
-    private var selectedStrokeIDs: Set<UUID> = []
-    private var selectionBounds: CGRect = .zero
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(state: WhiteboardState) {
+        self.state = state
+        self.handledZoomReset = state.resetZoomRequestID
+        super.init(frame: .zero)
         backgroundColor = .clear
-        isOpaque = false
         clipsToBounds = true
-        isMultipleTouchEnabled = true
 
-        contentContainer.backgroundColor = .clear
-        contentContainer.isOpaque = false
-        contentContainer.isUserInteractionEnabled = false
-        addSubview(contentContainer)
-
+        // Behind the canvas, following its scroll and zoom.
         paperView.backgroundColor = .clear
         paperView.isOpaque = false
-        contentContainer.addSubview(paperView)
+        paperView.contentMode = .redraw
+        paperView.isUserInteractionEnabled = false
+        paperView.layer.anchorPoint = .zero
+        addSubview(paperView)
 
-        committedImageView.backgroundColor = .clear
-        committedImageView.isOpaque = false
-        committedImageView.contentMode = .scaleToFill
-        contentContainer.addSubview(committedImageView)
-
-        liveStrokeLayer.contentsScale = UIScreen.main.scale
-        liveStrokeLayer.lineCap = .round
-        liveStrokeLayer.lineJoin = .round
-        contentContainer.layer.addSublayer(liveStrokeLayer)
-
-        lassoMarqueeLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.08).cgColor
-        lassoMarqueeLayer.strokeColor = UIColor.systemBlue.cgColor
-        lassoMarqueeLayer.lineWidth = 1.6
-        lassoMarqueeLayer.lineDashPattern = [6, 4]
-        lassoMarqueeLayer.lineCap = .round
-        contentContainer.layer.addSublayer(lassoMarqueeLayer)
-
-        lassoSelectionLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.05).cgColor
-        lassoSelectionLayer.strokeColor = UIColor.systemBlue.cgColor
-        lassoSelectionLayer.lineWidth = 1.5
-        lassoSelectionLayer.lineDashPattern = [5, 4]
-        contentContainer.layer.addSublayer(lassoSelectionLayer)
-
-        lassoHandleLayer.fillColor = UIColor.systemBlue.cgColor
-        lassoHandleLayer.strokeColor = UIColor.white.cgColor
-        lassoHandleLayer.lineWidth = 2.0
-        contentContainer.layer.addSublayer(lassoHandleLayer)
+        canvas.delegate = self
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.showsVerticalScrollIndicator = false
+        canvas.showsHorizontalScrollIndicator = false
+        canvas.bouncesZoom = false
+        canvas.minimumZoomScale = 1
+        canvas.maximumZoomScale = 1
+        addSubview(canvas)
 
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = self
-        addInteraction(pencilInteraction)
+        canvas.addInteraction(pencilInteraction)
 
-        setupGestures()
+        addPassiveGesture(holdObserver)
+        addFingerTap(fingers: 2, action: #selector(handleUndoTap))
+        addFingerTap(fingers: 3, action: #selector(handleRedoTap))
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    private func setupGestures() {
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
-        pinch.delegate = self
-        addGestureRecognizer(pinch)
+    private func addPassiveGesture(_ recognizer: UIGestureRecognizer) {
+        recognizer.cancelsTouchesInView = false
+        recognizer.delaysTouchesEnded = false
+        recognizer.delegate = self
+        canvas.addGestureRecognizer(recognizer)
+    }
 
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
-        pan.minimumNumberOfTouches = 2
-        pan.maximumNumberOfTouches = 2
-        pan.delegate = self
-        addGestureRecognizer(pan)
+    private func addFingerTap(fingers: Int, action: Selector) {
+        let tap = UITapGestureRecognizer(target: self, action: action)
+        tap.numberOfTouchesRequired = fingers
+        tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        addPassiveGesture(tap)
+    }
 
-        let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
-        twoFingerTap.numberOfTouchesRequired = 2
-        twoFingerTap.numberOfTapsRequired = 1
-        twoFingerTap.delegate = self
-        addGestureRecognizer(twoFingerTap)
+    // MARK: - Layout
 
-        let threeFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerTap))
-        threeFingerTap.numberOfTouchesRequired = 3
-        threeFingerTap.numberOfTapsRequired = 1
-        threeFingerTap.delegate = self
-        addGestureRecognizer(threeFingerTap)
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width >= 1, size.height >= 1, size != laidOutSize else { return }
+        laidOutSize = size
+
+        canvas.setZoomScale(1, animated: false)
+        canvas.frame = bounds
+        canvas.contentSize = size
+        canvas.contentOffset = .zero
+        paperView.bounds = CGRect(origin: .zero, size: size)
+        syncPaper()
+
+        // The answer bar changes only the height; the ink is untouched then.
+        if state.canvasWidthDidChange(size.width) || loadedRevision == nil {
+            loadDrawing()
+        }
+    }
+
+    private func syncPaper() {
+        paperView.transform = CGAffineTransform(scaleX: canvas.zoomScale, y: canvas.zoomScale)
+        paperView.center = CGPoint(x: -canvas.contentOffset.x, y: -canvas.contentOffset.y)
+    }
+
+    // MARK: - State to canvas
+
+    func update(isDarkMode: Bool) {
+        overrideUserInterfaceStyle = isDarkMode ? .dark : .light
+        paperView.isDarkMode = isDarkMode
+        paperView.backgroundMode = state.backgroundMode
+        paperView.isHidden = state.isInkHidden
+        canvas.isHidden = state.isInkHidden
+
+        let policy: PKCanvasViewDrawingPolicy = state.stylusOnly ? .pencilOnly : .anyInput
+        if canvas.drawingPolicy != policy { canvas.drawingPolicy = policy }
+
+        // Over a card the ink must stay aligned with the text underneath, which
+        // doesn't zoom. Only the scratchpad pages can be zoomed.
+        let maximumZoom: CGFloat = state.backgroundMode == .transparent ? 1 : 4
+        if canvas.maximumZoomScale != maximumZoom {
+            canvas.maximumZoomScale = maximumZoom
+            if canvas.zoomScale > maximumZoom { canvas.setZoomScale(maximumZoom, animated: false) }
+        }
+        if handledZoomReset != state.resetZoomRequestID {
+            handledZoomReset = state.resetZoomRequestID
+            canvas.setZoomScale(1, animated: true)
+        }
+
+        let configuration = state.toolConfiguration
+        if appliedTool != configuration {
+            appliedTool = configuration
+            canvas.tool = WhiteboardInkConverter.tool(for: configuration)
+            // The lasso's cut/copy/duplicate menu belongs to the first responder.
+            if configuration.tool == .lasso {
+                canvas.becomeFirstResponder()
+            } else if canvas.isFirstResponder {
+                canvas.resignFirstResponder()
+            }
+        }
+
+        // Read unconditionally so SwiftUI keeps tracking it before first layout.
+        let revision = state.revision
+        if let loadedRevision, loadedRevision != revision {
+            loadDrawing()
+        }
+    }
+
+    private func loadDrawing() {
+        loadedRevision = state.revision
+        isLoadingDrawing = true
+        canvas.drawing = state.drawing
+        isLoadingDrawing = false
+    }
+
+    // MARK: - Canvas to state
+
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        didRecordEraserStep = false
+        if state.isMenuOpen {
+            withAnimation(AmgiMotion.quick) { state.isMenuOpen = false }
+        }
+    }
+
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        guard !isLoadingDrawing else { return }
+        let next = canvas.drawing
+        guard next != state.drawing else { return }
+
+        switch state.selectedTool {
+        case .eraser:
+            state.canvasDidChange(to: next, startsNewStep: !didRecordEraserStep)
+            didRecordEraserStep = true
+        case .pen, .highlighter:
+            state.canvasDidChange(to: next, startsNewStep: true)
+            if state.holdToSnapShapes, holdObserver.endedWithHold {
+                // Not from inside PencilKit's own change callback.
+                Task { [weak self] in self?.snapLastStroke(of: next) }
+            }
+        case .lasso, .pan:
+            state.canvasDidChange(to: next, startsNewStep: true)
+        }
+    }
+
+    private func snapLastStroke(of expected: PKDrawing) {
+        // Replacing the drawing under a moving pen would end its stroke.
+        guard !holdObserver.isTouching, state.drawing == expected else { return }
+        var strokes = expected.strokes
+        guard let last = strokes.last, let shape = WhiteboardInkConverter.snapped(last) else { return }
+        strokes[strokes.count - 1] = shape
+        state.replaceWithSnappedShape(PKDrawing(strokes: strokes))
+        loadDrawing()
+        feedbackGenerator.selectionChanged()
+    }
+
+    // MARK: - Zoom
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        syncPaper()
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        syncPaper()
+        let isZoomed = scrollView.zoomScale > 1.02
+        if state.isZoomed != isZoomed { state.isZoomed = isZoomed }
+    }
+
+    // MARK: - Pencil and finger shortcuts
+
+    func pencilInteraction(_ interaction: UIPencilInteraction, didTap tap: UIPencilInteraction.Tap) {
+        state.toggleEraser()
+    }
+
+    @objc private func handleUndoTap() {
+        state.undo()
+    }
+
+    @objc private func handleRedoTap() {
+        state.redo()
     }
 
     func gestureRecognizer(
@@ -214,628 +247,56 @@ final class WhiteboardCanvasUIView: UIView, UIPencilInteractionDelegate, UIGestu
     ) -> Bool {
         true
     }
+}
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let size = bounds.size
-        guard size.width >= 1, size.height >= 1 else { return }
-        if size != cachedSize {
-            contentContainer.bounds = CGRect(origin: .zero, size: size)
-            contentContainer.center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-            paperView.frame = contentContainer.bounds
-            committedImageView.frame = contentContainer.bounds
-            liveStrokeLayer.frame = contentContainer.bounds
-            lassoMarqueeLayer.frame = contentContainer.bounds
-            lassoSelectionLayer.frame = contentContainer.bounds
-            lassoHandleLayer.frame = contentContainer.bounds
-            applyZoomAndPanTransform()
-            invalidateBackingImage()
-            state?.updateSelectionBounds(in: size)
+/// `WhiteboardState` owns undo so that buttons, taps and shape snapping share
+/// one history. PencilKit registering its own steps would fight with it.
+private final class WhiteboardInkCanvas: PKCanvasView {
+    override var undoManager: UndoManager? { nil }
+}
+
+/// Watches the pen without ever recognizing, to tell whether it rested before
+/// lifting: the "hold to snap" gesture.
+private final class PenHoldObserver: UIGestureRecognizer {
+    private static let holdDuration: TimeInterval = 0.38
+    private static let tolerance: CGFloat = 5
+
+    private(set) var isTouching = false
+    private(set) var endedWithHold = false
+    private var restingPoint: CGPoint = .zero
+    private var restingSince: TimeInterval = 0
+
+    override func reset() {
+        super.reset()
+        isTouching = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        isTouching = true
+        endedWithHold = false
+        restingPoint = touch.location(in: view)
+        restingSince = touch.timestamp
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        let point = touch.location(in: view)
+        if hypot(point.x - restingPoint.x, point.y - restingPoint.y) > Self.tolerance {
+            restingPoint = point
+            restingSince = touch.timestamp
         }
     }
 
-    // MARK: - Sync
-
-    func syncCommittedStrokes(_ strokes: [InkStroke], revision: Int, lastAppendedID: UUID?) {
-        guard revision != lastSyncedRevision else { return }
-        let prevCount = committedStrokes.count
-        lastSyncedRevision = revision
-        committedStrokes = strokes
-
-        // O(1) incremental append when a single pen stroke was added on top
-        if let appendedID = lastAppendedID,
-           let appended = strokes.last,
-           appended.id == appendedID,
-           !appended.style.isHighlighter,
-           strokes.count == prevCount + 1,
-           let existing = cachedBackingImage,
-           cachedSize == bounds.size,
-           bounds.size.width >= 1,
-           bounds.size.height >= 1 {
-            let updated = appendStroke(appended, onto: existing, canvasSize: bounds.size)
-            cachedBackingImage = updated
-            committedImageView.image = updated
-            return
-        }
-
-        invalidateBackingImage()
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        isTouching = false
+        endedWithHold = (touches.first?.timestamp ?? 0) - restingSince >= Self.holdDuration
+        state = .failed
     }
 
-    func syncSelection(selectedIDs: Set<UUID>, bounds selectionRect: CGRect) {
-        if selectedStrokeIDs == selectedIDs && selectionBounds == selectionRect { return }
-        selectedStrokeIDs = selectedIDs
-        selectionBounds = selectionRect
-        updateSelectionOverlay()
-    }
-
-    func syncResetZoom(requestID: Int) {
-        guard requestID != lastResetZoomRequestID else { return }
-        lastResetZoomRequestID = requestID
-        zoomScale = 1.0
-        panOffset = .zero
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0) {
-            self.applyZoomAndPanTransform()
-        }
-    }
-
-    private func invalidateBackingImage() {
-        cachedBackingImage = nil
-        rebuildBackingImage()
-    }
-
-    private func rebuildBackingImage() {
-        let size = bounds.size
-        guard size.width >= 1, size.height >= 1 else { return }
-        cachedSize = size
-        guard !committedStrokes.isEmpty else {
-            cachedBackingImage = nil
-            committedImageView.image = nil
-            return
-        }
-
-        let format = UIGraphicsImageRendererFormat.preferred()
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let img = renderer.image { rendererCtx in
-            let ctx = rendererCtx.cgContext
-            for stroke in committedStrokes where stroke.style.isHighlighter {
-                drawCommittedStroke(stroke, in: ctx, canvasSize: size)
-            }
-            for stroke in committedStrokes where !stroke.style.isHighlighter {
-                drawCommittedStroke(stroke, in: ctx, canvasSize: size)
-            }
-        }
-        cachedBackingImage = img
-        committedImageView.image = img
-    }
-
-    private func appendStroke(_ stroke: InkStroke, onto existing: UIImage, canvasSize: CGSize) -> UIImage {
-        let format = UIGraphicsImageRendererFormat.preferred()
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
-        return renderer.image { rendererCtx in
-            existing.draw(at: .zero)
-            drawCommittedStroke(stroke, in: rendererCtx.cgContext, canvasSize: canvasSize)
-        }
-    }
-
-    // MARK: - UIPencilInteractionDelegate
-
-    func pencilInteraction(_ interaction: UIPencilInteraction, didTap tap: UIPencilInteraction.Tap) {
-        state?.toggleEraser()
-    }
-
-    // MARK: - Zoom / Pan / Multi-finger Tap Gestures
-
-    @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
-        switch recognizer.state {
-        case .began:
-            cancelActiveTouchIfNeeded()
-        case .changed:
-            let prevZoom = zoomScale
-            let nextZoom = max(1.0, min(4.0, prevZoom * recognizer.scale))
-            recognizer.scale = 1.0
-            let pinchCenter = recognizer.location(in: self)
-            let viewCenter = CGPoint(x: bounds.midX, y: bounds.midY)
-            let dx = pinchCenter.x - viewCenter.x - panOffset.x
-            let dy = pinchCenter.y - viewCenter.y - panOffset.y
-            let ratio = nextZoom / max(0.001, prevZoom)
-            panOffset.x -= dx * (ratio - 1)
-            panOffset.y -= dy * (ratio - 1)
-            zoomScale = nextZoom
-            clampPanOffset()
-            applyZoomAndPanTransform()
-            state?.canvasZoomScale = zoomScale
-        case .ended, .cancelled:
-            if zoomScale <= 1.03 {
-                zoomScale = 1.0
-                panOffset = .zero
-                UIView.animate(withDuration: 0.2) {
-                    self.applyZoomAndPanTransform()
-                }
-            }
-            state?.canvasZoomScale = zoomScale
-        default:
-            break
-        }
-    }
-
-    @objc private func handleTwoFingerPan(_ recognizer: UIPanGestureRecognizer) {
-        guard zoomScale > 1.01 else { return }
-        switch recognizer.state {
-        case .began:
-            cancelActiveTouchIfNeeded()
-        case .changed:
-            let t = recognizer.translation(in: self)
-            recognizer.setTranslation(.zero, in: self)
-            panOffset.x += t.x
-            panOffset.y += t.y
-            clampPanOffset()
-            applyZoomAndPanTransform()
-        default:
-            break
-        }
-    }
-
-    @objc private func handleTwoFingerTap() {
-        state?.undo()
-    }
-
-    @objc private func handleThreeFingerTap() {
-        state?.redo()
-    }
-
-    private func clampPanOffset() {
-        guard zoomScale > 1.0 else {
-            panOffset = .zero
-            return
-        }
-        let maxX = bounds.width * (zoomScale - 1.0) * 0.5
-        let maxY = bounds.height * (zoomScale - 1.0) * 0.5
-        panOffset.x = max(-maxX, min(maxX, panOffset.x))
-        panOffset.y = max(-maxY, min(maxY, panOffset.y))
-    }
-
-    private func applyZoomAndPanTransform() {
-        let tx = panOffset.x
-        let ty = panOffset.y
-        contentContainer.transform = CGAffineTransform(translationX: tx, y: ty)
-            .scaledBy(x: zoomScale, y: zoomScale)
-    }
-
-    // MARK: - 240Hz Touch Capture + Palm Rejection + Hold-to-Snap + Lasso
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard isDrawingActive, let state else { return }
-        // Multi-touch belongs to pinch/pan/tap gestures — abort single-touch drawing
-        if (event?.allTouches?.count ?? touches.count) > 1 {
-            cancelActiveTouchIfNeeded()
-            return
-        }
-        guard activeTouch == nil, let touch = touches.first else { return }
-        if stylusOnly && touch.type != .pencil {
-            return
-        }
-        activeTouch = touch
-        let loc = touch.location(in: contentContainer)
-
-        switch state.selectedTool {
-        case .pan:
-            activeTouch = nil
-            return
-
-        case .eraser:
-            isErasingDrag = true
-            hasPushedEraseCheckpoint = false
-            state.eraseDuringDrag(at: loc, in: bounds.size, hasPushedCheckpoint: &hasPushedEraseCheckpoint)
-            return
-
-        case .lasso:
-            beginLassoTouch(at: loc)
-            return
-
-        case .pen, .highlighter:
-            isErasingDrag = false
-            activeSnappedResult = nil
-            snapInitialTouchPoint = loc
-            snapAnchorPoint = loc
-            let stabilizer = WhiteboardStrokeStabilizer(stability: state.stability)
-            activeStabilizer = stabilizer
-            activeSamples.removeAll(keepingCapacity: true)
-            predictedTailSamples.removeAll(keepingCapacity: true)
-
-            let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
-            appendSamples(from: coalesced)
-            updatePredicted(from: event?.predictedTouches(for: touch) ?? [])
-            updateLiveStrokeLayer()
-            if holdToSnapShapes {
-                scheduleSnapTimer()
-            }
-        }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard isDrawingActive, let state, let activeTouch, touches.contains(activeTouch) else { return }
-        if (event?.allTouches?.count ?? 1) > 1 {
-            cancelActiveTouchIfNeeded()
-            return
-        }
-        let loc = activeTouch.location(in: contentContainer)
-
-        if isErasingDrag {
-            let coalesced = event?.coalescedTouches(for: activeTouch) ?? [activeTouch]
-            for t in coalesced {
-                state.eraseDuringDrag(
-                    at: t.location(in: contentContainer),
-                    in: bounds.size,
-                    hasPushedCheckpoint: &hasPushedEraseCheckpoint
-                )
-            }
-            return
-        }
-
-        if state.selectedTool == .lasso {
-            moveLassoTouch(to: loc)
-            return
-        }
-
-        // If already snapped to a straight line, drag endpoint interactively!
-        if case .line(let start, _) = activeSnappedResult?.kind {
-            let baseTime = activeSamples.first?.timestamp ?? activeTouch.timestamp
-            let updated = WhiteboardShapeSnapper.lineSamples(from: start, to: loc, baseTime: baseTime, force: 0.5)
-            activeSnappedResult = WhiteboardShapeSnapper.SnapResult(kind: .line(start: start, end: loc), samples: updated)
-            activeSamples = updated
-            predictedTailSamples.removeAll(keepingCapacity: true)
-            updateLiveStrokeLayer()
-            return
-        }
-
-        // If user moved significantly after a closed shape snapped, release snap
-        if activeSnappedResult != nil {
-            if hypot(loc.x - snapAnchorPoint.x, loc.y - snapAnchorPoint.y) > 16 {
-                activeSnappedResult = nil
-            } else {
-                return
-            }
-        }
-
-        let coalesced = event?.coalescedTouches(for: activeTouch) ?? [activeTouch]
-        appendSamples(from: coalesced)
-        updatePredicted(from: event?.predictedTouches(for: activeTouch) ?? [])
-        updateLiveStrokeLayer()
-
-        if holdToSnapShapes && hypot(loc.x - snapAnchorPoint.x, loc.y - snapAnchorPoint.y) > 4.5 {
-            snapAnchorPoint = loc
-            scheduleSnapTimer()
-        }
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let activeTouch, touches.contains(activeTouch) else { return }
-        finishActiveTouch(finalTouch: activeTouch)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let activeTouch, touches.contains(activeTouch) else { return }
-        finishActiveTouch(finalTouch: nil)
-    }
-
-    private func cancelActiveTouchIfNeeded() {
-        snapTimer?.invalidate()
-        snapTimer = nil
-        activeTouch = nil
-        activeStabilizer = nil
-        activeSamples.removeAll(keepingCapacity: true)
-        predictedTailSamples.removeAll(keepingCapacity: true)
-        activeSnappedResult = nil
-        isErasingDrag = false
-        hasPushedEraseCheckpoint = false
-        lassoInteraction = nil
-        lassoPoints.removeAll(keepingCapacity: true)
-        liveStrokeLayer.path = nil
-        lassoMarqueeLayer.path = nil
-    }
-
-    // MARK: - Hold-to-Snap Timer
-
-    private func scheduleSnapTimer() {
-        snapTimer?.invalidate()
-        guard holdToSnapShapes else { return }
-        let timer = Timer(
-            timeInterval: 0.38,
-            target: self,
-            selector: #selector(handleSnapTimerFired),
-            userInfo: nil,
-            repeats: false
-        )
-        RunLoop.main.add(timer, forMode: .common)
-        snapTimer = timer
-    }
-
-    @objc private func handleSnapTimerFired() {
-        attemptHoldToSnap()
-    }
-
-    private func attemptHoldToSnap() {
-        guard activeTouch != nil, activeSnappedResult == nil, !activeSamples.isEmpty else { return }
-        guard let snapped = WhiteboardShapeSnapper.recognizeAndSnap(samples: activeSamples) else { return }
-        activeSnappedResult = snapped
-        activeSamples = snapped.samples
-        predictedTailSamples.removeAll(keepingCapacity: true)
-        feedbackGenerator.selectionChanged()
-        updateLiveStrokeLayer()
-    }
-
-    // MARK: - Sample Processing
-
-    private func appendSamples(from touches: [UITouch]) {
-        guard var stabilizer = activeStabilizer else { return }
-        for t in touches {
-            let loc = t.location(in: contentContainer)
-            let force = t.type == .pencil ? Double(t.force) : (t.maximumPossibleForce > 0 ? Double(t.force / t.maximumPossibleForce) : 0)
-            let raw = InkSample(
-                x: Double(loc.x),
-                y: Double(loc.y),
-                timestamp: t.timestamp,
-                force: force,
-                altitude: Double(t.altitudeAngle),
-                azimuth: Double(t.azimuthAngle(in: contentContainer)),
-                velocity: 0
-            )
-            activeSamples.append(stabilizer.process(raw))
-        }
-        activeStabilizer = stabilizer
-    }
-
-    /// Stabilizes predicted touches through a cloned stabilizer so the live tip
-    /// extends seamlessly without directional jumps or kinks.
-    private func updatePredicted(from touches: [UITouch]) {
-        predictedTailSamples.removeAll(keepingCapacity: true)
-        guard !touches.isEmpty, var previewStabilizer = activeStabilizer else { return }
-        for t in touches {
-            let loc = t.location(in: contentContainer)
-            let force = t.type == .pencil ? Double(t.force) : 0
-            let raw = InkSample(
-                x: Double(loc.x),
-                y: Double(loc.y),
-                timestamp: t.timestamp,
-                force: force,
-                altitude: Double(t.altitudeAngle),
-                azimuth: Double(t.azimuthAngle(in: contentContainer)),
-                velocity: activeSamples.last?.velocity ?? 0
-            )
-            predictedTailSamples.append(previewStabilizer.process(raw))
-        }
-    }
-
-    private func finishActiveTouch(finalTouch: UITouch?) {
-        snapTimer?.invalidate()
-        snapTimer = nil
-
-        if isErasingDrag {
-            activeTouch = nil
-            isErasingDrag = false
-            hasPushedEraseCheckpoint = false
-            return
-        }
-
-        if let lassoMode = lassoInteraction {
-            endLassoTouch(mode: lassoMode)
-            activeTouch = nil
-            return
-        }
-
-        defer {
-            activeTouch = nil
-            activeStabilizer = nil
-            activeSamples.removeAll(keepingCapacity: true)
-            predictedTailSamples.removeAll(keepingCapacity: true)
-            activeSnappedResult = nil
-            liveStrokeLayer.path = nil
-        }
-
-        guard let state, !activeSamples.isEmpty else { return }
-
-        let isSnapped = activeSnappedResult != nil
-        if !isSnapped, let finalTouch, var stabilizer = activeStabilizer {
-            let loc = finalTouch.location(in: contentContainer)
-            let endRaw = InkSample(
-                x: Double(loc.x),
-                y: Double(loc.y),
-                timestamp: finalTouch.timestamp,
-                force: finalTouch.type == .pencil ? Double(finalTouch.force) : 0,
-                altitude: Double(finalTouch.altitudeAngle),
-                azimuth: Double(finalTouch.azimuthAngle(in: contentContainer)),
-                velocity: 0
-            )
-            activeSamples.append(contentsOf: stabilizer.finalize(toward: endRaw))
-        }
-
-        let finalSamples = WhiteboardStrokeStabilizer.postProcess(
-            activeSamples,
-            stability: state.stability,
-            isSnappedShape: isSnapped
-        )
-        let stroke = InkStroke(
-            style: state.inkStyle,
-            colorId: state.activeColorId,
-            baseWidth: state.activeWidth,
-            stability: state.stability,
-            samples: finalSamples,
-            canvasSize: bounds.size,
-            isSnappedShape: isSnapped ? true : nil
-        )
-        state.commitStroke(stroke)
-    }
-
-    // MARK: - Live CAShapeLayer Rendering (120Hz/240Hz Hardware Compositing)
-
-    private func updateLiveStrokeLayer() {
-        guard let state, !activeSamples.isEmpty else {
-            liveStrokeLayer.path = nil
-            return
-        }
-        let combined = activeSnappedResult != nil ? activeSamples : (activeSamples + predictedTailSamples)
-        let previewStroke = InkStroke(
-            style: state.inkStyle,
-            colorId: state.activeColorId,
-            baseWidth: state.activeWidth,
-            stability: state.stability,
-            samples: combined,
-            canvasSize: bounds.size,
-            isSnappedShape: activeSnappedResult != nil ? true : nil
-        )
-
-        let swatch = WhiteboardInkColor.resolved(previewStroke.colorId, forHighlighter: previewStroke.style.isHighlighter)
-        let alpha: CGFloat = previewStroke.style.isHighlighter ? 0.30 : 1.0
-        let color = swatch.uiColor(isDark: isDarkMode, alpha: alpha)
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if previewStroke.style.isHighlighter {
-            liveStrokeLayer.fillColor = nil
-            liveStrokeLayer.strokeColor = color.cgColor
-            liveStrokeLayer.lineWidth = CGFloat(previewStroke.baseWidth)
-            liveStrokeLayer.path = WhiteboardInkGeometry.buildSmoothCenterlinePath(for: previewStroke, in: bounds.size)
-        } else {
-            liveStrokeLayer.strokeColor = nil
-            liveStrokeLayer.fillColor = color.cgColor
-            liveStrokeLayer.path = WhiteboardInkGeometry.buildRibbonPath(for: previewStroke, in: bounds.size)
-        }
-        CATransaction.commit()
-    }
-
-    // MARK: - Lasso Selection Interactions
-
-    private func beginLassoTouch(at loc: CGPoint) {
-        guard let state else { return }
-
-        if !selectedStrokeIDs.isEmpty && !selectionBounds.isEmpty {
-            let handleCenter = CGPoint(x: selectionBounds.maxX, y: selectionBounds.maxY)
-            if hypot(loc.x - handleCenter.x, loc.y - handleCenter.y) <= 26 / max(1, zoomScale) {
-                state.beginSelectionTransform()
-                let anchor = CGPoint(x: selectionBounds.midX, y: selectionBounds.midY)
-                let initDist = max(12, hypot(loc.x - anchor.x, loc.y - anchor.y))
-                let initial = state.strokes.filter { selectedStrokeIDs.contains($0.id) }
-                lassoInteraction = .resizing(anchor: anchor, initialDist: initDist, initialStrokes: initial)
-                return
-            }
-
-            if selectionBounds.insetBy(dx: -8, dy: -8).contains(loc) {
-                state.beginSelectionTransform()
-                lassoInteraction = .moving(lastPoint: loc)
-                return
-            }
-
-            state.clearSelection()
-        }
-
-        lassoPoints = [loc]
-        lassoInteraction = .drawingMarquee
-        updateLassoMarqueeLayer()
-    }
-
-    private func moveLassoTouch(to loc: CGPoint) {
-        guard let state, let mode = lassoInteraction else { return }
-        switch mode {
-        case .drawingMarquee:
-            if let last = lassoPoints.last, hypot(loc.x - last.x, loc.y - last.y) >= 3.0 {
-                lassoPoints.append(loc)
-                updateLassoMarqueeLayer()
-            }
-        case .moving(let lastPoint):
-            let delta = CGSize(width: loc.x - lastPoint.x, height: loc.y - lastPoint.y)
-            lassoInteraction = .moving(lastPoint: loc)
-            state.translateSelection(by: delta, in: bounds.size)
-        case .resizing(let anchor, let initialDist, let initialStrokes):
-            let currDist = max(12, hypot(loc.x - anchor.x, loc.y - anchor.y))
-            let factor = currDist / initialDist
-            var updated: [UUID: InkStroke] = [:]
-            for original in initialStrokes {
-                updated[original.id] = original.scaled(by: factor, around: anchor, in: bounds.size)
-            }
-            state.applyResizedStrokes(updated, in: bounds.size)
-        }
-    }
-
-    private func endLassoTouch(mode: LassoInteraction) {
-        guard let state else { return }
-        switch mode {
-        case .drawingMarquee:
-            if lassoPoints.count <= 3, let first = lassoPoints.first {
-                state.selectStroke(at: first, canvasSize: bounds.size)
-            } else {
-                state.selectStrokes(in: lassoPoints, canvasSize: bounds.size)
-            }
-            lassoPoints.removeAll(keepingCapacity: true)
-            lassoMarqueeLayer.path = nil
-        case .moving, .resizing:
-            state.endSelectionTransform()
-        }
-        lassoInteraction = nil
-    }
-
-    private func updateLassoMarqueeLayer() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if lassoPoints.count >= 2 {
-            let path = CGMutablePath()
-            path.move(to: lassoPoints[0])
-            for pt in lassoPoints.dropFirst() {
-                path.addLine(to: pt)
-            }
-            path.closeSubpath()
-            lassoMarqueeLayer.path = path
-        } else {
-            lassoMarqueeLayer.path = nil
-        }
-        CATransaction.commit()
-    }
-
-    private func updateSelectionOverlay() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if selectedStrokeIDs.isEmpty || selectionBounds.isEmpty {
-            lassoSelectionLayer.path = nil
-            lassoHandleLayer.path = nil
-        } else {
-            lassoSelectionLayer.path = UIBezierPath(roundedRect: selectionBounds, cornerRadius: 8).cgPath
-            let r: CGFloat = 7
-            let handleRect = CGRect(
-                x: selectionBounds.maxX - r,
-                y: selectionBounds.maxY - r,
-                width: r * 2,
-                height: r * 2
-            )
-            lassoHandleLayer.path = UIBezierPath(ovalIn: handleRect).cgPath
-        }
-        CATransaction.commit()
-    }
-
-    // MARK: - Committed Stroke Drawing
-
-    private func drawCommittedStroke(_ stroke: InkStroke, in ctx: CGContext, canvasSize: CGSize) {
-        let samples = stroke.samples
-        guard !samples.isEmpty else { return }
-
-        let swatch = WhiteboardInkColor.resolved(stroke.colorId, forHighlighter: stroke.style.isHighlighter)
-        let alpha: CGFloat = stroke.style.isHighlighter ? 0.30 : 1.0
-        let color = swatch.uiColor(isDark: isDarkMode, alpha: alpha)
-
-        ctx.saveGState()
-        if stroke.style.isHighlighter {
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setLineWidth(CGFloat(stroke.baseWidth))
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            ctx.addPath(WhiteboardInkGeometry.buildSmoothCenterlinePath(for: stroke, in: canvasSize))
-            ctx.strokePath()
-        } else {
-            ctx.setFillColor(color.cgColor)
-            ctx.addPath(WhiteboardInkGeometry.buildRibbonPath(for: stroke, in: canvasSize))
-            ctx.fillPath()
-        }
-        ctx.restoreGState()
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        isTouching = false
+        state = .failed
     }
 }
 

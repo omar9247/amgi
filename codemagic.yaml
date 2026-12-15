@@ -89,17 +89,9 @@ workflows:
             exit "$ARCHIVE_EXIT"
           fi
 
-          APP_PATH=$(find "$CM_BUILD_DIR/build/AmgiApp.xcarchive/Products/Applications" -name "*.app" | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: No .app found in archive"
-            exit 1
-          fi
-
-          rm -rf /tmp/Payload
-          mkdir -p /tmp/Payload
-          cp -r "$APP_PATH" /tmp/Payload/
-          (cd /tmp && zip -r "$CM_BUILD_DIR/build/ios/ipa/AmgiApp-unsigned.ipa" Payload)
-          ls -lh "$CM_BUILD_DIR/build/ios/ipa/AmgiApp-unsigned.ipa"
+          bash scripts/package-ipa.sh \
+            "$CM_BUILD_DIR/build/AmgiApp.xcarchive" \
+            "$CM_BUILD_DIR/build/ios/ipa/AmgiApp-unsigned.ipa"
 
     artifacts:
       - build/ios/ipa/*.ipa

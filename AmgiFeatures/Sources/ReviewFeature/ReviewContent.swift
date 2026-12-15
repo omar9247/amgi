@@ -113,14 +113,17 @@ struct ReviewContent: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     ReviewUndoButton(session: session, shortcutEnabled: keyboardActive)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        whiteboard.toggleOpen()
-                    } label: {
-                        Image(systemName: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                            .foregroundStyle(whiteboard.isOpen ? palette.accent : palette.textPrimary)
+                // The bubble on the card does this job unless it is turned off.
+                if !whiteboard.alwaysShowBubble {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            whiteboard.toggleOpen()
+                        } label: {
+                            Image(systemName: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .foregroundStyle(whiteboard.isOpen ? palette.accent : palette.textPrimary)
+                        }
+                        .accessibilityLabel(whiteboard.isOpen ? "Hide whiteboard" : "Show whiteboard")
                     }
-                    .accessibilityLabel(whiteboard.isOpen ? "Hide whiteboard" : "Show whiteboard")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     CardActionsMenu(

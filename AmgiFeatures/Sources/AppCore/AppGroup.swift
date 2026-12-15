@@ -47,38 +47,57 @@ public enum AppGroup: Sendable {
         )
     }
 
+    private static let defaultIdentifier = "group.com.amgiapp"
+
+    /// The first candidate this process can actually open. What a signing tool
+    /// writes into the bundle and what it finally signs with don't always
+    /// agree, so the container is the only trustworthy answer, and the app and
+    /// the widget must both land on the same one.
     private static func resolution() -> (id: String, source: String) {
-        if let altGroups = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String],
-           let match = altGroups.first(where: { !$0.isEmpty }) {
-            return (match, "ALTAppGroups (AltStore/SideStore)")
+        let all = candidates()
+        let accessible = all.first { candidate in
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: candidate.id) != nil
         }
-        if let provisioned = extractProvisionedAppGroup(from: Bundle.main.bundleURL) {
-            return (provisioned, "Signing Profile Entitlement")
-        }
-        let parentAppURL = Bundle.main.bundleURL
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        if parentAppURL.pathExtension == "app",
-           let parentProvisioned = extractProvisionedAppGroup(from: parentAppURL) {
-            return (parentProvisioned, "Host App Signing Profile")
-        }
-        return ("group.com.amgiapp", "Default")
+        return accessible ?? all.first ?? (id: defaultIdentifier, source: "Default")
     }
 
-    private static func extractProvisionedAppGroup(from bundleURL: URL) -> String? {
+    private static func candidates() -> [(id: String, source: String)] {
+        var bundles = [(url: Bundle.main.bundleURL, name: "Signing Profile Entitlement")]
+        // Inside the widget extension: Amgi.app/PlugIns/AmgiWidget.appex
+        let hostURL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        if hostURL.pathExtension == "app" {
+            bundles.append((url: hostURL, name: "Host App Signing Profile"))
+        }
+
+        var result: [(id: String, source: String)] = []
+        for bundle in bundles {
+            let groups = Bundle(url: bundle.url)?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+            result += preferringAmgi(groups).map { (id: $0, source: "ALTAppGroups (AltStore/SideStore)") }
+        }
+        for bundle in bundles {
+            result += provisionedAppGroups(in: bundle.url).map { (id: $0, source: bundle.name) }
+        }
+        result.append((id: defaultIdentifier, source: "Default"))
+        return result
+    }
+
+    private static func preferringAmgi(_ groups: [String]) -> [String] {
+        groups.filter { $0.contains("amgi") } + groups.filter { !$0.isEmpty && !$0.contains("amgi") }
+    }
+
+    private static func provisionedAppGroups(in bundleURL: URL) -> [String] {
         let profileURL = bundleURL.appendingPathComponent("embedded.mobileprovision")
         guard let data = try? Data(contentsOf: profileURL),
               let start = data.range(of: Data("<plist".utf8)),
               let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else {
-            return nil
+            return []
         }
         let plistData = data[start.lowerBound..<end.upperBound]
         guard let plist = try? PropertyListSerialization.propertyList(from: Data(plistData), format: nil) as? [String: Any],
               let entitlements = plist["Entitlements"] as? [String: Any],
-              let groups = entitlements["com.apple.security.application-groups"] as? [String],
-              !groups.isEmpty else {
-            return nil
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else {
+            return []
         }
-        return groups.first(where: { $0.contains("amgi") }) ?? groups.first
+        return preferringAmgi(groups)
     }
 }

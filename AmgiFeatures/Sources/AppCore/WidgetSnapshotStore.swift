@@ -13,6 +13,10 @@ public enum WidgetSnapshotStore {
     /// AppCore, so it reads this through AppGroup below.
     public static let groupId = AppGroup.identifier
 
+    /// Whether this process can open the shared container at all. False when
+    /// the app or the widget was signed without the App Group entitlement.
+    public static var isAvailable: Bool { container() != nil }
+
     public static func write(_ snapshot: WidgetSnapshot) throws {
         guard let url = fileURL(deckId: snapshot.deckId) else {
             throw CocoaError(.fileNoSuchFile)

@@ -43,24 +43,33 @@ struct AmgiWidgetEntryView: View {
     var body: some View {
         let palette = ThemeManager.shared.palette(for: colorScheme)
         Group {
-            switch family {
-            case .systemSmall:
-                SmallWidgetView(snapshot: entry.snapshot)
-            case .systemMedium:
-                MediumWidgetView(snapshot: entry.snapshot)
-            case .systemLarge:
-                LargeWidgetView(snapshot: entry.snapshot)
-            case .accessoryCircular:
-                AccessoryCircularWidgetView(snapshot: entry.snapshot)
-            case .accessoryRectangular:
-                AccessoryRectangularWidgetView(snapshot: entry.snapshot)
-            case .accessoryInline:
-                AccessoryInlineWidgetView(snapshot: entry.snapshot)
-            default:
-                SmallWidgetView(snapshot: entry.snapshot)
+            if let issue = entry.issue {
+                WidgetIssueView(issue: issue)
+            } else {
+                content
             }
         }
         .containerBackground(palette.surface, for: .widget)
         .environment(\.palette, palette)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch family {
+        case .systemSmall:
+            SmallWidgetView(snapshot: entry.snapshot)
+        case .systemMedium:
+            MediumWidgetView(snapshot: entry.snapshot)
+        case .systemLarge:
+            LargeWidgetView(snapshot: entry.snapshot)
+        case .accessoryCircular:
+            AccessoryCircularWidgetView(snapshot: entry.snapshot)
+        case .accessoryRectangular:
+            AccessoryRectangularWidgetView(snapshot: entry.snapshot)
+        case .accessoryInline:
+            AccessoryInlineWidgetView(snapshot: entry.snapshot)
+        default:
+            SmallWidgetView(snapshot: entry.snapshot)
+        }
     }
 }
