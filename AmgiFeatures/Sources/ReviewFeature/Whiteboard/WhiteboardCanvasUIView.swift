@@ -10,6 +10,7 @@ import AppCore
 import CoreGraphics
 import Foundation
 import PencilKit
+import QuartzCore
 import SwiftUI
 import Theme
 import UIKit

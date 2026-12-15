@@ -121,11 +121,15 @@ enum WhiteboardInkConverter {
         let strokes = document.strokes.compactMap { legacy -> PKStroke? in
             guard !legacy.samples.isEmpty else { return nil }
             let scale = canvasWidth / max(1, legacy.canvasWidth)
-            let points = legacy.samples.enumerated().map { index, sample in
-                PKStrokePoint(
-                    location: CGPoint(x: sample.x * scale, y: sample.y * scale),
+            let width: Double = legacy.baseWidth * scale
+            let size = CGSize(width: width, height: width)
+            let points = legacy.samples.enumerated().map { index, sample -> PKStrokePoint in
+                let x: Double = sample.x * scale
+                let y: Double = sample.y * scale
+                return PKStrokePoint(
+                    location: CGPoint(x: x, y: y),
                     timeOffset: Double(index) * 0.004,
-                    size: CGSize(width: legacy.baseWidth * scale, height: legacy.baseWidth * scale),
+                    size: size,
                     opacity: 1,
                     force: 1,
                     azimuth: CGFloat(sample.azimuth),

@@ -31,6 +31,8 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir "$STAGE/Payload"
 ditto "$APP" "$STAGE/Payload/$(basename "$APP")"
 APP="$STAGE/Payload/$(basename "$APP")"
+# codesign rejects bundles carrying Finder metadata.
+xattr -cr "$APP"
 
 # Inside out: a bundle's signature covers the code nested in it.
 while IFS= read -r -d '' code; do
