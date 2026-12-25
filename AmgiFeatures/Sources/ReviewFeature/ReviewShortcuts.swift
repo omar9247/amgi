@@ -73,6 +73,7 @@ struct ReviewKeyboardAndGamepadShortcuts: ViewModifier {
             shortcutButton("Show Answer / Good", key: .space) { perform(.showAnswerOrGood) }
             shortcutButton("Show Answer / Good (Return)", key: .return) { perform(.showAnswerOrGood) }
             shortcutButton("Undo", key: "z") { perform(.undo) }
+            shortcutButton("Undo (⌘Z)", key: "z", modifiers: .command) { perform(.undo) }
             shortcutButton("Replay Audio", key: "r") { perform(.replayAudio) }
             shortcutButton("Edit Note", key: "e") { perform(.editNote) }
             shortcutButton("Mark Note", key: "*") { perform(.toggleMark) }
@@ -119,112 +120,15 @@ struct ReviewKeyboardAndGamepadShortcuts: ViewModifier {
     }
 
     private func perform(_ action: ReviewShortcutAction) {
-        switch action {
-        case .none:
-            break
-        case .showAnswerOrGood:
-            if !session.showAnswer {
-                session.revealAnswer()
-            } else if !session.isAdvancing {
-                session.answer(rating: .good)
-            }
-        case .showAnswer:
-            if !session.showAnswer {
-                session.revealAnswer()
-            }
-        case .answerAgain:
-            guard session.showAnswer, !session.isAdvancing else { return }
-            session.answer(rating: .again)
-        case .answerHard:
-            guard session.showAnswer, !session.isAdvancing else { return }
-            session.answer(rating: .hard)
-        case .answerGood:
-            guard session.showAnswer, !session.isAdvancing else { return }
-            session.answer(rating: .good)
-        case .answerEasy:
-            guard session.showAnswer, !session.isAdvancing else { return }
-            session.answer(rating: .easy)
-        case .undo:
-            if session.canUndoAny {
-                session.undoAny()
-            }
-        case .replayAudio:
-            if session.isAudioPlaying {
-                session.bumpStopAudioRequest()
-            } else {
-                session.bumpReplayRequest()
-            }
-        case .editNote:
-            if let note = session.currentNote {
-                destination = .editNote(note)
-            }
-        case .toggleMark:
-            if let noteId = session.currentNote?.id {
-                Task { _ = await cardActions.toggleMarked(noteId) }
-            }
-        case .buryCard:
-            if let cardId = session.currentCardId {
-                Task {
-                    if let shouldAdvance = await cardActions.toggleBury(cardId), shouldAdvance {
-                        session.requeueAfterCardRemoval()
-                    }
-                }
-            }
-        case .buryNote:
-            if let noteId = session.currentNote?.id {
-                Task {
-                    if let shouldAdvance = await cardActions.buryNote(noteId), shouldAdvance {
-                        session.requeueAfterCardRemoval()
-                    }
-                }
-            }
-        case .suspendCard:
-            if let cardId = session.currentCardId {
-                Task {
-                    if let shouldAdvance = await cardActions.toggleSuspend(cardId), shouldAdvance {
-                        session.requeueAfterCardRemoval()
-                    }
-                }
-            }
-        case .suspendNote:
-            if let noteId = session.currentNote?.id {
-                Task {
-                    if let shouldAdvance = await cardActions.suspendNote(noteId), shouldAdvance {
-                        session.requeueAfterCardRemoval()
-                    }
-                }
-            }
-        case .reschedule:
-            if let cardId = session.currentCardId {
-                cardActions.activeSheet = .reschedule([cardId])
-            }
-        case .changeDeck:
-            if let cardId = session.currentCardId {
-                cardActions.activeSheet = .changeDeck(cardIds: [cardId], currentDeckId: cardActions.currentDeckId)
-            }
-        case .deleteNote:
-            if session.currentNote != nil {
-                confirmDeleteNote = true
-            }
-        case .flagRed, .flagOrange, .flagGreen, .flagBlue, .flagPink, .flagCyan, .flagPurple:
-            guard let cardId = session.currentCardId, let flagVal = action.flagValue else { return }
-            let next: UInt32 = cardActions.currentFlag == flagVal ? 0 : flagVal
-            Task { _ = await cardActions.flag(cardId, next) }
-        case .clearFlag:
-            guard let cardId = session.currentCardId else { return }
-            Task { _ = await cardActions.flag(cardId, 0) }
-        case .toggleWhiteboard:
-            whiteboard.toggleOpen()
-        case .clearWhiteboard:
-            if whiteboard.isOpen {
-                whiteboard.clear()
-            }
-        case .scrollDown:
-            scrollController.scroll(by: 180)
-        case .scrollUp:
-            scrollController.scroll(by: -180)
-        case .closeReview:
-            onDismiss()
-        }
+        ReviewActionPerformer.perform(
+            action,
+            session: session,
+            cardActions: cardActions,
+            whiteboard: whiteboard,
+            scrollController: scrollController,
+            destination: $destination,
+            confirmDeleteNote: $confirmDeleteNote,
+            onDismiss: onDismiss
+        )
     }
 }

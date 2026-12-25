@@ -18,6 +18,8 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
     case undo
     case replayAudio
     case editNote
+    case editTemplate
+    case lookupWord
     case toggleMark
     case buryCard
     case buryNote
@@ -25,6 +27,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
     case suspendNote
     case reschedule
     case changeDeck
+    case forgetCard
     case deleteNote
     case flagRed
     case flagOrange
@@ -54,6 +57,8 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .undo: "Undo"
         case .replayAudio: "Replay / Stop Audio"
         case .editNote: "Edit Note"
+        case .editTemplate: "Edit Template"
+        case .lookupWord: "Look Up Word"
         case .toggleMark: "Mark / Unmark Note"
         case .buryCard: "Bury / Unbury Card"
         case .buryNote: "Bury Note"
@@ -61,6 +66,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .suspendNote: "Suspend Note"
         case .reschedule: "Reschedule (Set Due Date)"
         case .changeDeck: "Change Deck"
+        case .forgetCard: "Forget Card"
         case .deleteNote: "Delete Note"
         case .flagRed: "Flag: Red"
         case .flagOrange: "Flag: Orange"
@@ -78,6 +84,45 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         }
     }
 
+    public var shortName: String {
+        switch self {
+        case .none: "Off"
+        case .showAnswerOrGood: "Show / Good"
+        case .showAnswer: "Show Ans"
+        case .answerAgain: "Again"
+        case .answerHard: "Hard"
+        case .answerGood: "Good"
+        case .answerEasy: "Easy"
+        case .undo: "Undo"
+        case .replayAudio: "Audio"
+        case .editNote: "Edit"
+        case .editTemplate: "Template"
+        case .lookupWord: "Lookup"
+        case .toggleMark: "Mark"
+        case .buryCard: "Bury"
+        case .buryNote: "Bury Note"
+        case .suspendCard: "Suspend"
+        case .suspendNote: "Susp. Note"
+        case .reschedule: "Resched."
+        case .changeDeck: "Deck"
+        case .forgetCard: "Forget"
+        case .deleteNote: "Delete"
+        case .flagRed: "Red"
+        case .flagOrange: "Orange"
+        case .flagGreen: "Green"
+        case .flagBlue: "Blue"
+        case .flagPink: "Pink"
+        case .flagCyan: "Cyan"
+        case .flagPurple: "Purple"
+        case .clearFlag: "No Flag"
+        case .toggleWhiteboard: "Draw"
+        case .clearWhiteboard: "Clear Ink"
+        case .scrollDown: "Scroll ↓"
+        case .scrollUp: "Scroll ↑"
+        case .closeReview: "Close"
+        }
+    }
+
     public var symbolName: String {
         switch self {
         case .none: "nosign"
@@ -89,11 +134,14 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .undo: "arrow.uturn.backward"
         case .replayAudio: "play.circle"
         case .editNote: "pencil"
+        case .editTemplate: "square.and.pencil"
+        case .lookupWord: "character.book.closed"
         case .toggleMark: "star"
         case .buryCard, .buryNote: "moon.zzz"
         case .suspendCard, .suspendNote: "pause.circle"
         case .reschedule: "calendar"
         case .changeDeck: "folder"
+        case .forgetCard: "arrow.counterclockwise"
         case .deleteNote: "trash"
         case .flagRed, .flagOrange, .flagGreen, .flagBlue, .flagPink, .flagCyan, .flagPurple: "flag.fill"
         case .clearFlag: "flag.slash"

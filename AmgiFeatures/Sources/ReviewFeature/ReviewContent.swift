@@ -50,12 +50,38 @@ struct ReviewContent: View {
     @Shared(.appStorage(ShortcutPreferences.Keys.keyboardShortcutsEnabled))
     private var keyboardShortcutsEnabled: Bool = true
 
+    @Shared(.appStorage(GesturePreferences.Keys.enabled))
+    private var gesturesEnabled: Bool = false
+
+    @Shared(.appStorage(GesturePreferences.Keys.hapticsEnabled))
+    private var gestureHapticsEnabled: Bool = true
+
+    @Shared(.appStorage(GesturePreferences.Keys.preferScrollOverVerticalSwipes))
+    private var preferScrollOverVerticalSwipes: Bool = true
+
+    @Shared(.appStorage(GesturePreferences.Keys.bindingsJSON))
+    private var gestureBindingsRaw: String = ""
+
+    @Shared(.appStorage(ReviewToolbarPreferences.Keys.configJSON))
+    private var toolbarConfigRaw: String = ""
+
+    @Shared(.appStorage(ReviewToolbarPreferences.Keys.showDeckTitle))
+    private var showDeckTitle: Bool = true
+
+    private var toolbarConfig: ReviewToolbarConfig {
+        ReviewToolbarPreferences.decode(toolbarConfigRaw)
+    }
+
     private var overlaysClear: Bool {
         destination == nil && !confirmDeleteNote && cardActions.activeSheet == nil
     }
 
     private var keyboardActive: Bool {
         keyboardShortcutsEnabled && overlaysClear && !session.requiresTypedAnswerInput
+    }
+
+    private var gesturesActive: Bool {
+        gesturesEnabled && overlaysClear && !session.isFinished && session.startError == nil
     }
 
     var body: some View {
@@ -84,6 +110,11 @@ struct ReviewContent: View {
                         shortcutsEnabled: keyboardActive,
                         whiteboard: whiteboard,
                         scrollController: scrollController,
+                        gesturesActive: gesturesActive,
+                        gestureBindingsRaw: gestureBindingsRaw,
+                        preferScrollOverVerticalSwipes: preferScrollOverVerticalSwipes,
+                        gestureHapticsEnabled: gestureHapticsEnabled,
+                        onGestureAction: { action in performAction(action) },
                         lookupQuery: $destination.lookupText
                     )
                 }
@@ -102,36 +133,32 @@ struct ReviewContent: View {
                     }
                     .accessibilityLabel("Close")
                 }
-                ToolbarItem(placement: .principal) {
-                    ReviewDeckTitle(session: session)
-                }
-                if showRemainingDays {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        ReviewPositionCounter(session: session)
+                if showDeckTitle {
+                    ToolbarItem(placement: .principal) {
+                        ReviewDeckTitle(session: session)
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ReviewUndoButton(session: session, shortcutEnabled: keyboardActive)
-                }
-                // The bubble on the card does this job unless it is turned off.
-                if !whiteboard.alwaysShowBubble {
+                if !toolbarConfig.barTools.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            whiteboard.toggleOpen()
-                        } label: {
-                            Image(systemName: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                                .foregroundStyle(whiteboard.isOpen ? palette.accent : palette.textPrimary)
-                        }
-                        .accessibilityLabel(whiteboard.isOpen ? "Hide whiteboard" : "Show whiteboard")
+                        ReviewPinnedToolbarCluster(
+                            tools: toolbarConfig.barTools,
+                            session: session,
+                            cardActions: cardActions,
+                            whiteboard: whiteboard,
+                            onPerform: { performAction($0) }
+                        )
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    CardActionsMenu(
-                        session: session,
-                        cardActions: cardActions,
-                        destination: $destination,
-                        confirmDeleteNote: $confirmDeleteNote
-                    )
+                if !toolbarConfig.menuTools.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        CardActionsMenu(
+                            tools: toolbarConfig.menuTools,
+                            session: session,
+                            cardActions: cardActions,
+                            whiteboard: whiteboard,
+                            onPerform: { performAction($0, fromMenu: true) }
+                        )
+                    }
                 }
             }
             #endif
@@ -187,6 +214,20 @@ struct ReviewContent: View {
         }
     }
 
+    private func performAction(_ action: ReviewShortcutAction, fromMenu: Bool = false) {
+        ReviewActionPerformer.perform(
+            action,
+            session: session,
+            cardActions: cardActions,
+            whiteboard: whiteboard,
+            scrollController: scrollController,
+            destination: $destination,
+            confirmDeleteNote: $confirmDeleteNote,
+            onDismiss: onDismiss,
+            fromMenu: fromMenu
+        )
+    }
+
     #if !canImport(UIKit)
     @ViewBuilder
     private var macChrome: some View {
@@ -199,26 +240,29 @@ struct ReviewContent: View {
             .accessibilityLabel("Close")
 
             Spacer()
-            ReviewDeckTitle(session: session)
+            if showDeckTitle {
+                ReviewDeckTitle(session: session)
+            }
             Spacer()
 
-            if showRemainingDays {
-                ReviewPositionCounter(session: session)
+            if !toolbarConfig.barTools.isEmpty {
+                ReviewPinnedToolbarCluster(
+                    tools: toolbarConfig.barTools,
+                    session: session,
+                    cardActions: cardActions,
+                    whiteboard: whiteboard,
+                    onPerform: { performAction($0) }
+                )
             }
-            ReviewUndoButton(session: session, shortcutEnabled: keyboardActive)
-            Button {
-                whiteboard.toggleOpen()
-            } label: {
-                Image(systemName: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                    .foregroundStyle(whiteboard.isOpen ? palette.accent : palette.textPrimary)
+            if !toolbarConfig.menuTools.isEmpty {
+                CardActionsMenu(
+                    tools: toolbarConfig.menuTools,
+                    session: session,
+                    cardActions: cardActions,
+                    whiteboard: whiteboard,
+                    onPerform: { performAction($0, fromMenu: true) }
+                )
             }
-            .accessibilityLabel(whiteboard.isOpen ? "Hide whiteboard" : "Show whiteboard")
-            CardActionsMenu(
-                session: session,
-                cardActions: cardActions,
-                destination: $destination,
-                confirmDeleteNote: $confirmDeleteNote
-            )
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
@@ -383,9 +427,224 @@ private struct ReviewPositionCounter: View {
     }
 }
 
+private struct ReviewPinnedToolbarCluster: View {
+    let tools: [ReviewToolbarTool]
+    let session: ReviewSession
+    let cardActions: CardContextMenuModel
+    let whiteboard: WhiteboardState
+    let onPerform: (ReviewShortcutAction) -> Void
+
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: AmgiSpacing.sm) {
+            ForEach(tools) { tool in
+                toolItem(tool)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolItem(_ tool: ReviewToolbarTool) -> some View {
+        switch tool {
+        case .positionCounter:
+            ReviewPositionCounter(session: session)
+        case .undo:
+            ReviewUndoButton(session: session)
+        case .whiteboard:
+            barButton(
+                symbol: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle",
+                label: whiteboard.isOpen ? "Hide whiteboard" : "Show whiteboard",
+                tint: whiteboard.isOpen ? palette.accent : palette.textPrimary
+            ) {
+                onPerform(.toggleWhiteboard)
+            }
+        case .flag:
+            flagMenuButton
+        case .mark:
+            let isMarked = cardActions.isMarkedNote
+            barButton(
+                symbol: isMarked ? "star.fill" : "star",
+                label: isMarked ? "Unmark note" : "Mark note",
+                tint: isMarked ? palette.warning : palette.textPrimary,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.toggleMark)
+            }
+        case .replayAudio:
+            let isPlaying = session.isAudioPlaying
+            barButton(
+                symbol: isPlaying ? "pause.circle" : "play.circle",
+                label: isPlaying ? "Stop audio" : "Replay audio",
+                tint: isPlaying ? palette.accent : palette.textPrimary,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.replayAudio)
+            }
+        case .editNote:
+            barButton(
+                symbol: "pencil",
+                label: "Edit note",
+                tint: palette.textPrimary,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.editNote)
+            }
+        case .editTemplate:
+            barButton(
+                symbol: "square.and.pencil",
+                label: "Edit template",
+                tint: palette.textPrimary,
+                disabled: session.currentTemplateTarget == nil
+            ) {
+                onPerform(.editTemplate)
+            }
+        case .lookup:
+            barButton(
+                symbol: "character.book.closed",
+                label: "Look up",
+                tint: palette.textPrimary
+            ) {
+                onPerform(.lookupWord)
+            }
+        case .suspendCard:
+            let isSuspended = cardActions.isSuspended
+            barButton(
+                symbol: isSuspended ? "play.circle" : "pause.circle",
+                label: isSuspended ? "Unsuspend card" : "Suspend card",
+                tint: isSuspended ? palette.warning : palette.textPrimary,
+                disabled: session.currentCardId == nil
+            ) {
+                onPerform(.suspendCard)
+            }
+        case .buryCard:
+            let isBuried = cardActions.isBuried
+            barButton(
+                symbol: isBuried ? "sun.max" : "moon.zzz",
+                label: isBuried ? "Unbury card" : "Bury card",
+                tint: isBuried ? palette.warning : palette.textPrimary,
+                disabled: session.currentCardId == nil
+            ) {
+                onPerform(.buryCard)
+            }
+        case .reschedule:
+            barButton(
+                symbol: "calendar.badge.clock",
+                label: "Reschedule card",
+                tint: palette.textPrimary,
+                disabled: session.currentCardId == nil
+            ) {
+                onPerform(.reschedule)
+            }
+        case .changeDeck:
+            barButton(
+                symbol: "folder",
+                label: "Change deck",
+                tint: palette.textPrimary,
+                disabled: session.currentCardId == nil
+            ) {
+                onPerform(.changeDeck)
+            }
+        case .forgetCard:
+            barButton(
+                symbol: "arrow.counterclockwise",
+                label: "Forget card",
+                tint: palette.textPrimary,
+                disabled: session.currentCardId == nil
+            ) {
+                onPerform(.forgetCard)
+            }
+        case .suspendNote:
+            barButton(
+                symbol: "pause.circle.fill",
+                label: "Suspend note",
+                tint: palette.textPrimary,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.suspendNote)
+            }
+        case .buryNote:
+            barButton(
+                symbol: "moon.zzz.fill",
+                label: "Bury note",
+                tint: palette.textPrimary,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.buryNote)
+            }
+        case .clearWhiteboard:
+            barButton(
+                symbol: "eraser",
+                label: "Clear whiteboard",
+                tint: palette.textPrimary,
+                disabled: !whiteboard.hasStrokes
+            ) {
+                onPerform(.clearWhiteboard)
+            }
+        case .deleteNote:
+            barButton(
+                symbol: "trash",
+                label: "Delete note",
+                tint: palette.danger,
+                disabled: session.currentNote == nil
+            ) {
+                onPerform(.deleteNote)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var flagMenuButton: some View {
+        let cardId = session.currentCardId
+        let currentFlag = cardActions.currentFlag
+        let flagIdentity = "\(cardId?.rawValue ?? -1)-\(currentFlag)"
+
+        Menu {
+            if let cardId {
+                CardFlagPicker(
+                    model: cardActions,
+                    cardId: cardId,
+                    onAction: { session.respondToCardAction($0) }
+                )
+            }
+        } label: {
+            Image(systemName: currentFlag == 0 ? "flag" : "flag.fill")
+                .foregroundStyle(
+                    cardId == nil
+                        ? palette.textTertiary
+                        : (currentFlag == 0 ? palette.textPrimary : CardFlag.color(currentFlag))
+                )
+                .frame(minWidth: 28, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .id(flagIdentity)
+        .disabled(cardId == nil)
+        .accessibilityLabel(currentFlag == 0 ? "Flag card" : "Flag: \(CardFlag.name(currentFlag))")
+    }
+
+    private func barButton(
+        symbol: String,
+        label: String,
+        tint: Color,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .foregroundStyle(disabled ? palette.textTertiary : tint)
+                .frame(minWidth: 28, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(label)
+    }
+}
+
 private struct ReviewUndoButton: View {
     let session: ReviewSession
-    let shortcutEnabled: Bool
+
+    @Environment(\.palette) private var palette
 
     var body: some View {
         let canUndo = session.canUndoAny
@@ -393,9 +652,12 @@ private struct ReviewUndoButton: View {
             session.undoAny()
         } label: {
             Image(systemName: "arrow.uturn.backward")
+                .foregroundStyle(canUndo ? palette.textPrimary : palette.textTertiary)
+                .frame(minWidth: 28, minHeight: 32)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .disabled(!canUndo)
-        .keyboardShortcut(shortcutEnabled ? KeyboardShortcut("z", modifiers: .command) : nil)
         .accessibilityLabel("Undo")
     }
 }
@@ -403,10 +665,11 @@ private struct ReviewUndoButton: View {
 // MARK: - Card actions
 
 private struct CardActionsMenu: View {
+    let tools: [ReviewToolbarTool]
     let session: ReviewSession
     let cardActions: CardContextMenuModel
-    @Binding var destination: ReviewDestination?
-    @Binding var confirmDeleteNote: Bool
+    let whiteboard: WhiteboardState
+    let onPerform: (ReviewShortcutAction) -> Void
 
     @Environment(\.palette) private var palette
 
@@ -418,14 +681,23 @@ private struct CardActionsMenu: View {
         let note = session.currentNote
         let templateTarget = session.currentTemplateTarget
         let isAudioPlaying = session.isAudioPlaying
+        let canUndo = session.canUndoAny
+        let hasStrokes = whiteboard.hasStrokes
+        let isWhiteboardOpen = whiteboard.isOpen
         let currentFlag = cardActions.currentFlag
         let isMarked = cardActions.isMarkedNote
         let isSuspended = cardActions.isSuspended
         let isBuried = cardActions.isBuried
-        let menuIdentity = "\(cardId?.rawValue ?? -1)-\(note?.id.rawValue ?? -1)-\(isAudioPlaying)-\(currentFlag)-\(isMarked)-\(isSuspended)-\(isBuried)"
+        let position = session.cardPosition
+        let total = max(session.sessionTotal, 1)
+        let menuIdentity = "\(cardId?.rawValue ?? -1)-\(note?.id.rawValue ?? -1)-\(isAudioPlaying)-\(canUndo)-\(hasStrokes)-\(isWhiteboardOpen)-\(currentFlag)-\(isMarked)-\(isSuspended)-\(isBuried)-\(tools.map(\.rawValue).joined(separator: ","))"
+
+        let includesFlag = tools.contains(.flag)
+        let bodyTools = tools.filter { $0 != .flag && $0 != .deleteNote }
+        let includesDelete = tools.contains(.deleteNote)
 
         Menu {
-            if let cardId {
+            if includesFlag, let cardId {
                 CardFlagPicker(
                     model: cardActions,
                     cardId: cardId,
@@ -433,56 +705,36 @@ private struct CardActionsMenu: View {
                 )
             }
 
-            Section {
-                Button {
-                    cardActions.presentAfterMenuDismiss {
-                        destination = note.map(ReviewDestination.editNote)
+            if !bodyTools.isEmpty {
+                Section {
+                    ForEach(bodyTools) { tool in
+                        menuRow(
+                            tool,
+                            cardId: cardId,
+                            note: note,
+                            templateTarget: templateTarget,
+                            isAudioPlaying: isAudioPlaying,
+                            canUndo: canUndo,
+                            hasStrokes: hasStrokes,
+                            isWhiteboardOpen: isWhiteboardOpen,
+                            isMarked: isMarked,
+                            isSuspended: isSuspended,
+                            isBuried: isBuried,
+                            position: position,
+                            total: total
+                        )
                     }
-                } label: {
-                    Label("Edit Note", systemImage: "pencil")
                 }
-                .disabled(note == nil)
-
-                Button {
-                    cardActions.presentAfterMenuDismiss {
-                        destination = templateTarget.map(ReviewDestination.editTemplate)
-                    }
-                } label: {
-                    Label("Edit Template", systemImage: "square.and.pencil")
-                }
-                .disabled(templateTarget == nil)
-
-                Button {
-                    cardActions.presentAfterMenuDismiss {
-                        destination = .lookup("")
-                    }
-                } label: {
-                    Label("Look Up", systemImage: "character.book.closed")
-                }
-
-                Button {
-                    if isAudioPlaying {
-                        session.bumpStopAudioRequest()
-                    } else {
-                        session.bumpReplayRequest()
-                    }
-                } label: {
-                    Label(
-                        isAudioPlaying ? "Stop Audio" : "Replay Audio",
-                        systemImage: isAudioPlaying ? "pause.circle" : "play.circle"
-                    )
-                }
-                .disabled(note == nil)
             }
 
-            if let cardId {
-                CardActionSections(
-                    model: cardActions,
-                    cardId: cardId,
-                    noteId: note?.id,
-                    confirmDeleteNote: $confirmDeleteNote,
-                    onAction: { session.respondToCardAction($0) }
-                )
+            if includesDelete, note != nil {
+                Section {
+                    Button(role: .destructive) {
+                        onPerform(.deleteNote)
+                    } label: {
+                        Label("Delete Note", systemImage: "trash")
+                    }
+                }
             }
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -493,8 +745,122 @@ private struct CardActionsMenu: View {
                 )
         }
         .id(menuIdentity)
-        .disabled(cardId == nil)
+        .disabled(cardId == nil && !tools.contains(.whiteboard) && !tools.contains(.lookup))
         .accessibilityLabel("Card actions")
+    }
+
+    @ViewBuilder
+    private func menuRow(
+        _ tool: ReviewToolbarTool,
+        cardId: CardID?,
+        note: NoteRecord?,
+        templateTarget: ReviewSession.TemplateTarget?,
+        isAudioPlaying: Bool,
+        canUndo: Bool,
+        hasStrokes: Bool,
+        isWhiteboardOpen: Bool,
+        isMarked: Bool,
+        isSuspended: Bool,
+        isBuried: Bool,
+        position: Int,
+        total: Int
+    ) -> some View {
+        switch tool {
+        case .positionCounter:
+            Label("Card \(position) of \(total)", systemImage: "number")
+        case .undo:
+            Button { onPerform(.undo) } label: {
+                Label("Undo", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!canUndo)
+        case .whiteboard:
+            Button { onPerform(.toggleWhiteboard) } label: {
+                Label(
+                    isWhiteboardOpen ? "Hide Whiteboard" : "Show Whiteboard",
+                    systemImage: isWhiteboardOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
+                )
+            }
+        case .flag:
+            EmptyView()
+        case .mark:
+            Button { onPerform(.toggleMark) } label: {
+                Label(
+                    isMarked ? "Unmark Note" : "Mark Note",
+                    systemImage: isMarked ? "star.slash" : "star"
+                )
+            }
+            .disabled(note == nil)
+        case .replayAudio:
+            Button { onPerform(.replayAudio) } label: {
+                Label(
+                    isAudioPlaying ? "Stop Audio" : "Replay Audio",
+                    systemImage: isAudioPlaying ? "pause.circle" : "play.circle"
+                )
+            }
+            .disabled(note == nil)
+        case .editNote:
+            Button { onPerform(.editNote) } label: {
+                Label("Edit Note", systemImage: "pencil")
+            }
+            .disabled(note == nil)
+        case .editTemplate:
+            Button { onPerform(.editTemplate) } label: {
+                Label("Edit Template", systemImage: "square.and.pencil")
+            }
+            .disabled(templateTarget == nil)
+        case .lookup:
+            Button { onPerform(.lookupWord) } label: {
+                Label("Look Up", systemImage: "character.book.closed")
+            }
+        case .suspendCard:
+            Button { onPerform(.suspendCard) } label: {
+                Label(
+                    isSuspended ? "Unsuspend Card" : "Suspend Card",
+                    systemImage: isSuspended ? "play.circle" : "pause.circle"
+                )
+            }
+            .disabled(cardId == nil)
+        case .buryCard:
+            Button { onPerform(.buryCard) } label: {
+                Label(
+                    isBuried ? "Unbury Card" : "Bury Card Until Tomorrow",
+                    systemImage: isBuried ? "sun.max" : "moon.zzz"
+                )
+            }
+            .disabled(cardId == nil)
+        case .reschedule:
+            Button { onPerform(.reschedule) } label: {
+                Label("Reschedule…", systemImage: "calendar.badge.clock")
+            }
+            .disabled(cardId == nil)
+        case .changeDeck:
+            Button { onPerform(.changeDeck) } label: {
+                Label("Change Deck…", systemImage: "folder")
+            }
+            .disabled(cardId == nil)
+        case .forgetCard:
+            Button { onPerform(.forgetCard) } label: {
+                Label("Forget Card", systemImage: "arrow.counterclockwise")
+            }
+            .disabled(cardId == nil)
+        case .suspendNote:
+            Button { onPerform(.suspendNote) } label: {
+                Label("Suspend Note", systemImage: "pause.circle.fill")
+            }
+            .disabled(note == nil)
+        case .buryNote:
+            Button { onPerform(.buryNote) } label: {
+                Label("Bury Note", systemImage: "moon.zzz.fill")
+            }
+            .disabled(note == nil)
+        case .clearWhiteboard:
+            Button { onPerform(.clearWhiteboard) } label: {
+                Label("Clear Whiteboard", systemImage: "eraser")
+            }
+            .disabled(!hasStrokes)
+        case .deleteNote:
+            EmptyView()
+        }
     }
 }
 

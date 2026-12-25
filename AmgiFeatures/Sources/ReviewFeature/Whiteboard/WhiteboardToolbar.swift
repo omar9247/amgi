@@ -7,6 +7,7 @@
 
 import AppCore
 import Foundation
+import Sharing
 import SwiftUI
 import Theme
 import UI
@@ -365,6 +366,8 @@ struct WhiteboardPenSettingsPopover: View {
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Shared(.appStorage(ReviewToolbarPreferences.Keys.configJSON))
+    private var toolbarConfigRaw: String = ""
 
     private static let penWidthPresets: [Double] = [1.5, 3.0, 5.5, 9.0]
     private static let highlighterWidthPresets: [Double] = [12.0, 18.0, 24.0, 32.0]
@@ -631,7 +634,20 @@ struct WhiteboardPenSettingsPopover: View {
                 .amgiFont(.body)
                 .tint(palette.accent)
             Divider()
-            Toggle("Always Show Bubble", isOn: $state.alwaysShowBubble)
+            Toggle(
+                "Always Show Bubble",
+                isOn: Binding(
+                    get: { state.alwaysShowBubble },
+                    set: { enabled in
+                        state.alwaysShowBubble = enabled
+                        if !enabled {
+                            $toolbarConfigRaw.withLock {
+                                $0 = ReviewToolbarPreferences.promotingToBar(.whiteboard, in: $0)
+                            }
+                        }
+                    }
+                )
+            )
                 .amgiFont(.body)
                 .tint(palette.accent)
             Divider()

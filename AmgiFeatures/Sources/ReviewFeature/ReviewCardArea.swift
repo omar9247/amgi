@@ -38,6 +38,11 @@ struct ReviewCardArea: View {
     let shortcutsEnabled: Bool
     let whiteboard: WhiteboardState
     var scrollController: CardScrollController = CardScrollController()
+    var gesturesActive: Bool = false
+    var gestureBindingsRaw: String = ""
+    var preferScrollOverVerticalSwipes: Bool = true
+    var gestureHapticsEnabled: Bool = true
+    var onGestureAction: (ReviewShortcutAction) -> Void = { _ in }
     @Binding var lookupQuery: String?
 
     @Environment(\.palette) private var palette
@@ -86,6 +91,16 @@ struct ReviewCardArea: View {
 
             WhiteboardOverlayView(state: whiteboard) {
                 cardFlipRegion
+                    .overlay {
+                        ReviewGestureOverlay(
+                            isActive: gesturesActive && !showRenderModeSheet && !session.requiresTypedAnswerInput,
+                            bindingsRaw: gestureBindingsRaw,
+                            preferScrollOverVerticalSwipes: preferScrollOverVerticalSwipes,
+                            hapticsEnabled: gestureHapticsEnabled,
+                            whiteboard: whiteboard,
+                            onAction: onGestureAction
+                        )
+                    }
             }
             .onChange(of: session.stopAudioRequestID) { _, _ in
                 if isNativeMode { nativeAudioPlayer.stop() }

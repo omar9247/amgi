@@ -31,33 +31,11 @@ struct ReviewSettingsView: View {
     @Shared(.appStorage(ReviewPreferences.Keys.playAudioInSilentMode))
     private var playAudioInSilentMode: Bool = false
 
-    @Shared(.appStorage(WhiteboardPreferences.Keys.enabledByDefault))
-    private var whiteboardEnabledByDefault: Bool = false
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.alwaysShowBubble))
-    private var whiteboardAlwaysShowBubble: Bool = true
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.inkStyle))
-    private var whiteboardInkStyleRaw: String = WhiteboardInkStyle.fountain.rawValue
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.holdToSnapShapes))
-    private var whiteboardHoldToSnapShapes: Bool = true
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.stylusOnly))
-    private var whiteboardStylusOnly: Bool = false
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.backgroundMode))
-    private var whiteboardBackgroundRaw: String = WhiteboardBackgroundMode.transparent.rawValue
-
-    @Shared(.appStorage(WhiteboardPreferences.Keys.persistPerCard))
-    private var whiteboardPersistPerCard: Bool = false
-
     var body: some View {
         SettingsPage {
             cardDisplaySection
             answerButtonsSection
             audioSection
-            whiteboardSection
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
@@ -96,11 +74,11 @@ struct ReviewSettingsView: View {
 
     private var answerButtonsSection: some View {
         Group {
-            SettingsSectionHeader(title: "Answer Buttons")
+            SettingsSectionHeader(title: "Progress & Answer Buttons")
             SettingsGroup {
                 SettingsToggleRow(
-                    title: "Show remaining counts",
-                    systemImage: "number",
+                    title: "Show progress bar",
+                    systemImage: "chart.bar.xaxis",
                     tone: .review,
                     isOn: Binding($showRemainingDays)
                 )
@@ -112,6 +90,7 @@ struct ReviewSettingsView: View {
                     isOn: Binding($showNextReviewTime)
                 )
             }
+            SettingsFootnote("The numeric card counter (e.g. 1/24) can be pinned, moved to the overflow menu, or hidden in Upper Bar Tools.")
         }
     }
 
@@ -124,70 +103,6 @@ struct ReviewSettingsView: View {
                     systemImage: "speaker.wave.2",
                     tone: .learning,
                     isOn: Binding($playAudioInSilentMode)
-                )
-            }
-        }
-    }
-
-    private var whiteboardSection: some View {
-        Group {
-            SettingsSectionHeader(title: "Whiteboard & Stylus")
-            SettingsGroup {
-                SettingsToggleRow(
-                    title: "Show whiteboard automatically",
-                    systemImage: "pencil.tip.crop.circle",
-                    tone: .accent,
-                    isOn: Binding($whiteboardEnabledByDefault)
-                )
-                SettingsSeparator()
-                SettingsToggleRow(
-                    title: "Show whiteboard bubble",
-                    systemImage: "bubble.circle",
-                    tone: .accent,
-                    isOn: Binding($whiteboardAlwaysShowBubble)
-                )
-                SettingsSeparator()
-                SettingsPickerRow(
-                    title: "Default ink style",
-                    systemImage: "paintbrush.pointed",
-                    tone: .mature,
-                    selection: Binding($whiteboardInkStyleRaw)
-                ) {
-                    ForEach(WhiteboardInkStyle.penStyles) { style in
-                        Text(style.displayName).tag(style.rawValue)
-                    }
-                }
-                SettingsSeparator()
-                SettingsToggleRow(
-                    title: "Hold-to-snap geometric shapes",
-                    systemImage: "square.on.circle",
-                    tone: .mature,
-                    isOn: Binding($whiteboardHoldToSnapShapes)
-                )
-                SettingsSeparator()
-                SettingsPickerRow(
-                    title: "Canvas background",
-                    systemImage: "square.grid.3x3",
-                    tone: .info,
-                    selection: Binding($whiteboardBackgroundRaw)
-                ) {
-                    ForEach(WhiteboardBackgroundMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode.rawValue)
-                    }
-                }
-                SettingsSeparator()
-                SettingsToggleRow(
-                    title: "Apple Pencil only (palm rejection)",
-                    systemImage: "applepencil",
-                    tone: .link,
-                    isOn: Binding($whiteboardStylusOnly)
-                )
-                SettingsSeparator()
-                SettingsToggleRow(
-                    title: "Save annotations per card",
-                    systemImage: "tray.and.arrow.down",
-                    tone: .review,
-                    isOn: Binding($whiteboardPersistPerCard)
                 )
             }
         }

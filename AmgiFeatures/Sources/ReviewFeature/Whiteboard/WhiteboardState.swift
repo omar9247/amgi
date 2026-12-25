@@ -114,6 +114,29 @@ final class WhiteboardState {
     var isCanvasReceivingTouches: Bool { isOpen && selectedTool != .pan && !isInkHidden }
     var isDrawingActive: Bool { isCanvasReceivingTouches }
 
+    /// Matches `WhiteboardBubble`'s resting geometry (52pt circle, 8pt edge
+    /// inset) with a small touch cushion so taps on the bubble never trigger
+    /// reviewer gestures underneath.
+    func isPointInBubble(_ point: CGPoint, containerSize: CGSize) -> Bool {
+        guard isBubbleVisible, containerSize.width > 0, containerSize.height > 0 else {
+            return false
+        }
+        let bubbleSize: CGFloat = 52
+        let edgeInset: CGFloat = 8
+        let inset = bubbleSize * 0.5 + edgeInset
+        let isOnLeft = bubbleNormalizedX < 0.5
+        let centerX = isOnLeft ? inset : max(inset, containerSize.width - inset)
+        let rawY = containerSize.height * CGFloat(bubbleNormalizedY)
+        let centerY: CGFloat
+        if containerSize.height >= inset * 2 {
+            centerY = min(max(rawY, inset), containerSize.height - inset)
+        } else {
+            centerY = containerSize.height * 0.5
+        }
+        let hitRadius = bubbleSize * 0.5 + 10
+        return hypot(point.x - centerX, point.y - centerY) <= hitRadius
+    }
+
     var inkStyle: WhiteboardInkStyle {
         selectedTool == .highlighter ? .highlighter : penStyle
     }
