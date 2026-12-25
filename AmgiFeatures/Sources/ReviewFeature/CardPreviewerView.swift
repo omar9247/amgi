@@ -601,6 +601,12 @@ package struct CardPreviewerView: View {
             if let note = session.currentNote {
                 destination = .editNote(note)
             }
+        case .editTemplate:
+            if let target = session.currentTemplateTarget {
+                destination = .editTemplate(target)
+            }
+        case .lookupWord:
+            destination = .lookup("")
         case .toggleMark:
             if let noteId = session.currentNote?.id {
                 Task {
@@ -652,6 +658,15 @@ package struct CardPreviewerView: View {
         case .changeDeck:
             if let cardId = session.currentCardId {
                 cardActions.activeSheet = .changeDeck(cardIds: [cardId], currentDeckId: cardActions.currentDeckId)
+            }
+        case .forgetCard:
+            if let cardId = session.currentCardId {
+                Task {
+                    if await cardActions.resetToNew(cardId) != nil {
+                        onCollectionChanged()
+                        session.refreshAfterCardAction()
+                    }
+                }
             }
         case .deleteNote:
             if session.currentNote != nil {
