@@ -16,6 +16,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
     case answerGood
     case answerEasy
     case undo
+    case redo
     case replayAudio
     case editNote
     case editTemplate
@@ -55,6 +56,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .answerGood: "Answer: Good (3)"
         case .answerEasy: "Answer: Easy (4)"
         case .undo: "Undo"
+        case .redo: "Redo"
         case .replayAudio: "Replay / Stop Audio"
         case .editNote: "Edit Note"
         case .editTemplate: "Edit Template"
@@ -94,6 +96,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .answerGood: "Good"
         case .answerEasy: "Easy"
         case .undo: "Undo"
+        case .redo: "Redo"
         case .replayAudio: "Audio"
         case .editNote: "Edit"
         case .editTemplate: "Template"
@@ -132,6 +135,7 @@ public enum ReviewShortcutAction: String, CaseIterable, Identifiable, Codable, S
         case .answerGood: "3.circle"
         case .answerEasy: "4.circle"
         case .undo: "arrow.uturn.backward"
+        case .redo: "arrow.uturn.forward"
         case .replayAudio: "play.circle"
         case .editNote: "pencil"
         case .editTemplate: "square.and.pencil"
@@ -319,6 +323,7 @@ public enum ShortcutPreferences {
         DesktopShortcutInfo(category: "Review", keys: "Space / Return", title: "Show Answer / Answer Good"),
         DesktopShortcutInfo(category: "Review", keys: "1 / 2 / 3 / 4", title: "Again / Hard / Good / Easy"),
         DesktopShortcutInfo(category: "Review", keys: "Z / ⌘Z", title: "Undo Last Review or Action"),
+        DesktopShortcutInfo(category: "Review", keys: "⇧⌘Z", title: "Redo Last Undone Action"),
         DesktopShortcutInfo(category: "Review", keys: "R", title: "Replay / Stop Audio"),
         DesktopShortcutInfo(category: "Review", keys: "↑ / ↓  or  K / J", title: "Scroll Card Up / Down"),
         DesktopShortcutInfo(category: "Review", keys: "D / Esc", title: "Close Review (Back to Decks)"),

@@ -21,6 +21,7 @@ struct NativeCardView: View {
     let mediaFolder: URL?
     var scrollRequestID: Int = 0
     var scrollDelta: CGFloat = 0
+    var onImageTap: ((URL) -> Void)? = nil
 
     @Environment(\.palette) private var palette
 
@@ -98,14 +99,21 @@ struct NativeCardView: View {
         case .image(let filename):
             // Decoded and downsampled off the main thread — a full-resolution
             // decode here lands squarely in the answer-reveal frame.
+            let imageURL = mediaFolder?.appendingPathComponent(filename)
             DownsampledImage(
-                url: mediaFolder?.appendingPathComponent(filename),
+                url: imageURL,
                 maxPixelSize: AmgiImagePixelSize.card
             ) { image in
                 image
                     .resizable()
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: AmgiRadius.small, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if let imageURL { onImageTap?(imageURL) }
+                    }
+                    .accessibilityAddTraits(onImageTap != nil ? .isButton : [])
+                    .accessibilityHint(onImageTap != nil ? "Tap to zoom" : "")
             } placeholder: {
                 EmptyView()
             }

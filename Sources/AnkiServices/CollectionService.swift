@@ -7,7 +7,7 @@
 
 import AnkiBackend
 import AnkiProtoBridge
-import AnkiKit
+public import AnkiKit
 public import Dependencies
 import DependenciesMacros
 
@@ -15,6 +15,8 @@ import DependenciesMacros
 public struct CollectionService: Sendable {
     public var checkDatabase: @Sendable () throws -> [String]
     public var undoLast: @Sendable () throws -> Void
+    public var redoLast: @Sendable () throws -> Void
+    public var getUndoStatus: @Sendable () throws -> UndoStatus
 }
 
 extension CollectionService: DependencyKey {
@@ -26,6 +28,12 @@ extension CollectionService: DependencyKey {
             },
             undoLast: {
                 try backend.invoke(.undoLastAction)
+            },
+            redoLast: {
+                try backend.invoke(.redoLastAction)
+            },
+            getUndoStatus: {
+                try backend.invoke(.undoStatus)
             }
         )
     }()

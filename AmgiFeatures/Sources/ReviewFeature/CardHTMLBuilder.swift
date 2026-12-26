@@ -73,6 +73,7 @@ extension CardWebView {
         isAnswerSide: Bool,
         lookupPopupEnabled: Bool,
         dictionaryScanLength: Int,
+        imageZoomEnabled: Bool = true,
         bodyClass: String,
         autoplayEnabled: Bool,
         replayMode: String,
@@ -84,14 +85,15 @@ extension CardWebView {
         let cssLit = jsStringLiteral(cardCSS)
         let autoplay = autoplayEnabled ? "true" : "false"
         let lookupEnabled = lookupPopupEnabled ? "true" : "false"
+        let imageZoom = imageZoomEnabled ? "true" : "false"
         let alignTopStr = alignTop ? "true" : "false"
         let applyCSS = "amgiSetCardCSS(\(cssLit));"
 
         if isAnswerSide {
-            return applyCSS + "_showAnswer(\(htmlLit),\(jsStringLiteral(bodyClass)),\(autoplay),\(jsStringLiteral(replayMode)),\(alignTopStr),\(bodyPaddingBottom),\(cardPaddingBottom),\(lookupEnabled),\(dictionaryScanLength)" + ");"
+            return applyCSS + "_showAnswer(\(htmlLit),\(jsStringLiteral(bodyClass)),\(autoplay),\(jsStringLiteral(replayMode)),\(alignTopStr),\(bodyPaddingBottom),\(cardPaddingBottom),\(lookupEnabled),\(dictionaryScanLength),\(imageZoom)" + ");"
         } else {
             let prefetchLit = jsStringLiteral(prefetchHTML ?? "")
-            return applyCSS + "_showQuestion(\(htmlLit),\(prefetchLit),\(jsStringLiteral(bodyClass)),\(autoplay),\(jsStringLiteral(replayMode)),\(alignTopStr),\(bodyPaddingBottom),\(cardPaddingBottom),\(lookupEnabled),\(dictionaryScanLength)" + ");"
+            return applyCSS + "_showQuestion(\(htmlLit),\(prefetchLit),\(jsStringLiteral(bodyClass)),\(autoplay),\(jsStringLiteral(replayMode)),\(alignTopStr),\(bodyPaddingBottom),\(cardPaddingBottom),\(lookupEnabled),\(dictionaryScanLength),\(imageZoom)" + ");"
         }
     }
 

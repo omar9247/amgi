@@ -6,7 +6,9 @@
 //
 
 import OSLog
+import AnkiClients
 import AppCore
+import Dependencies
 import Foundation
 import WebKit
 import SwiftUI
@@ -41,9 +43,12 @@ final class CardWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     var lastStopAudioRequestID: Int = 0
     var lastLookupHighlightGeneration: Int = 0
     var lastScrollRequestID: Int = 0
+    var lastCardHTMLHash: Int?
+    var lastIsAnswerSide: Bool = false
     var isPageLoaded = false
     var pendingUpdateScript: String?
     var openLinksExternally: Bool = true
+    var onImageTap: ((CardImageSource) -> Void)?
     weak var currentWebView: WKWebView?
 
     // MARK: Callbacks (injected by makeCoordinator)
@@ -52,6 +57,7 @@ final class CardWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     private let onCardBackgroundColorChange: ((Color, Bool) -> Void)?
     private let onLookupRequested: ((String?, String?, CGPoint) -> Void)?
     private let onShowAnswerRequested: (() -> Void)?
+    @Dependency(\.mediaClient) private var mediaClient
 
     // MARK: Private state
 
@@ -67,12 +73,14 @@ final class CardWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
         onAudioStateChange: ((Bool) -> Void)? = nil,
         onCardBackgroundColorChange: ((Color, Bool) -> Void)? = nil,
         onLookupRequested: ((String?, String?, CGPoint) -> Void)? = nil,
-        onShowAnswerRequested: (() -> Void)? = nil
+        onShowAnswerRequested: (() -> Void)? = nil,
+        onImageTap: ((CardImageSource) -> Void)? = nil
     ) {
         self.onAudioStateChange = onAudioStateChange
         self.onCardBackgroundColorChange = onCardBackgroundColorChange
         self.onLookupRequested = onLookupRequested
         self.onShowAnswerRequested = onShowAnswerRequested
+        self.onImageTap = onImageTap
         super.init()
         speechSynthesizer.delegate = self
     }
@@ -82,6 +90,23 @@ final class CardWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "amgiShowAnswer" {
             onShowAnswerRequested?()
+            return
+        }
+
+        if message.name == "amgiOpenImage" {
+            guard let onImageTap,
+                  let body = message.body as? [String: Any],
+                  let src = body["src"] as? String else { return }
+            let alt = body["alt"] as? String ?? ""
+            guard let source = CardImageSource.resolveFromJS(
+                src: src,
+                alt: alt,
+                mediaRoot: mediaClient.folderURL()
+            ) else {
+                Log.review.error("Blocked or unsupported image source for zoom viewer")
+                return
+            }
+            onImageTap(source)
             return
         }
 

@@ -38,6 +38,7 @@ enum CollectionOpsMethod {
     static let checkDatabase: UInt32 = 6
     static let getUndoStatus: UInt32 = 7
     static let undo: UInt32 = 8
+    static let redo: UInt32 = 9
 }
 
 /// BackendCardsService (5).

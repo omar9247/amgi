@@ -67,3 +67,19 @@ public struct DeckCreation: Equatable, Sendable {
         self.changes = changes
     }
 }
+
+/// Current state of the backend's multi-step undo/redo stack.
+public struct UndoStatus: Equatable, Sendable {
+    public let undo: String
+    public let redo: String
+    public let lastStep: UInt32
+
+    public init(undo: String = "", redo: String = "", lastStep: UInt32 = 0) {
+        self.undo = undo
+        self.redo = redo
+        self.lastStep = lastStep
+    }
+
+    public var canUndo: Bool { !undo.isEmpty }
+    public var canRedo: Bool { !redo.isEmpty }
+}

@@ -33,6 +33,9 @@ package struct ReviewView: View {
     @Shared(.appStorage(ReviewPreferences.Keys.openLinksExternally))
     private var openLinksExternally: Bool = true
 
+    @Shared(.appStorage(ReviewPreferences.Keys.imageZoomEnabled))
+    private var imageZoomEnabled: Bool = true
+
     @Shared(.appStorage(ReviewPreferences.Keys.cardContentAlignment))
     private var cardContentAlignment: String = CardWebViewContentAlignment.center.rawValue
 
@@ -69,6 +72,7 @@ package struct ReviewView: View {
             cardContentAlignment: cardContentAlignment,
             tapLookup: tapLookup,
             showNextReviewTime: showNextReviewTime,
+            imageZoomEnabled: imageZoomEnabled,
             destination: $destination,
             onDismiss: onDismiss
         )

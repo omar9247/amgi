@@ -130,6 +130,7 @@ import AnkiServices
     @Test func startWithEmptyQueueFinishesSession() async throws {
         try await withDependencies {
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
             $0.schedulerService.getQueuedCards = { _ in
                 QueuedCardsResult(cards: [], newCount: 0, learningCount: 0, reviewCount: 0)
             }
@@ -224,6 +225,7 @@ import AnkiServices
             }
             $0.decksService.setCurrentDeck = { _ in }
             $0.decksService.getCurrentDeck = { DeckInfo(id: DeckID(1), name: "Deck") }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
         } operation: {
             let session = ReviewSession(deckId: DeckID(1))
             session.start()
@@ -255,6 +257,7 @@ import AnkiServices
                 RenderedCard(frontHTML: "f", backHTML: "b", cardCSS: "")
             }
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
         } operation: {
             let session = ReviewSession(deckId: DeckID(1))
             session.start()
@@ -282,6 +285,7 @@ import AnkiServices
                 RenderedCard(frontHTML: "f", backHTML: "b", cardCSS: "")
             }
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
         } operation: {
             let session = ReviewSession(deckId: DeckID(1))
             session.start()
@@ -339,6 +343,7 @@ import AnkiServices
                 )
             }
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
         } operation: {
             let session = ReviewSession(deckId: DeckID(1))
             session.start()
@@ -373,6 +378,7 @@ import AnkiServices
 
         try await withDependencies {
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
             $0.schedulerService.getQueuedCards = { _ in
                 // start() sees both cards; after answerReviewCard fires, only card2 remains.
                 box.answered
@@ -409,6 +415,7 @@ import AnkiServices
         let card = QueuedReviewCard.preview(cardId: CardID(1), noteId: NoteID(100), ord: 0)
         try await withDependencies {
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
             $0.schedulerService.getQueuedCards = { _ in
                 QueuedCardsResult(cards: [card], newCount: 1, learningCount: 0, reviewCount: 0)
             }
@@ -846,6 +853,244 @@ import AnkiServices
         }
     }
 
+    // MARK: - Multi-step undo and redo
+
+    @Test func multiStepUndoAndRedoTrackSessionStatsAndLabels() async throws {
+        final class FakeUndoBackend: @unchecked Sendable {
+            private let lock = NSLock()
+            var undoStack: [String] = []
+            var redoStack: [String] = []
+            var step: UInt32 = 0
+
+            func recordAnswer() {
+                lock.lock(); defer { lock.unlock() }
+                undoStack.append("Answer Card")
+                redoStack.removeAll()
+                step += 1
+            }
+
+            func undo() {
+                lock.lock(); defer { lock.unlock() }
+                if let op = undoStack.popLast() {
+                    redoStack.append(op)
+                }
+                step += 1
+            }
+
+            func redo() {
+                lock.lock(); defer { lock.unlock() }
+                if let op = redoStack.popLast() {
+                    undoStack.append(op)
+                }
+                step += 1
+            }
+
+            func status() -> UndoStatus {
+                lock.lock(); defer { lock.unlock() }
+                return UndoStatus(
+                    undo: undoStack.last ?? "",
+                    redo: redoStack.last ?? "",
+                    lastStep: step
+                )
+            }
+        }
+
+        let c1 = stubCard(1, note: 100)
+        let c2 = stubCard(2, note: 101)
+        let c3 = stubCard(3, note: 102)
+        let gathers = Tally()
+        let backend = FakeUndoBackend()
+
+        try await withDependencies { deps in
+            stubReviewClients(&deps, gathers: gathers) { _ in
+                stubQueue([c1, c2, c3], new: 3)
+            }
+            deps.schedulerService.answerReviewCard = { _, _, _, _ in backend.recordAnswer() }
+            deps.collectionService.undoLast = { backend.undo() }
+            deps.collectionService.redoLast = { backend.redo() }
+            deps.collectionService.getUndoStatus = { backend.status() }
+        } operation: {
+            let s = ReviewSession(deckId: DeckID(1))
+            s.start()
+            try await pollUntil { !s.isAdvancing }
+
+            s.answer(rating: .good)
+            try await pollUntil { !s.isAdvancing }
+            s.answer(rating: .again)
+            try await pollUntil { !s.isAdvancing }
+            s.answer(rating: .easy)
+            try await pollUntil { !s.isAdvancing }
+
+            #expect(s.sessionStats.reviewed == 3)
+            #expect(s.sessionStats.correct == 2)
+            #expect(s.canUndo)
+            #expect(!s.canRedo)
+            #expect(s.undoLabel == "Answer Card")
+
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 2)
+            #expect(s.sessionStats.correct == 1)
+            #expect(s.canUndo)
+            #expect(s.canRedo)
+            #expect(s.redoLabel == "Answer Card")
+
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 1)
+            #expect(s.sessionStats.correct == 1)
+            #expect(s.canUndo)
+            #expect(s.canRedo)
+
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 0)
+            #expect(s.sessionStats.correct == 0)
+            #expect(!s.canUndoAny)
+            #expect(s.canRedo)
+            #expect(s.undoneCount == 3)
+
+            s.redo()
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 1)
+            #expect(s.sessionStats.correct == 1)
+            #expect(s.canUndo)
+            #expect(s.canRedo)
+
+            s.redo()
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 2)
+            #expect(s.sessionStats.correct == 1)
+            #expect(s.redoneCount == 2)
+        }
+    }
+
+    @Test func undoPastTakeOutRestoresPrecedingAnswerUndo() async throws {
+        let c1 = stubCard(1, note: 100)
+        let c2 = stubCard(2, note: 101)
+        let gathers = Tally()
+        let undos = Tally()
+
+        try await withDependencies { deps in
+            stubReviewClients(&deps, gathers: gathers) { _ in
+                stubQueue([c1, c2], new: 2)
+            }
+            deps.collectionService.undoLast = { undos.bump() }
+        } operation: {
+            let s = ReviewSession(deckId: DeckID(1))
+            s.start()
+            try await pollUntil { !s.isAdvancing }
+
+            s.answer(rating: .good)
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 1)
+            #expect(s.canUndo)
+
+            s.requeueAfterCardRemoval()
+            try await pollUntil { !s.isAdvancing }
+            #expect(!s.canUndo)
+            #expect(s.canUndoCardAction)
+            #expect(s.canUndoAny)
+
+            // First undo reverses the take-out; stats stay at 1 and answer undo returns.
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+            #expect(undos.count == 1)
+            #expect(s.sessionStats.reviewed == 1)
+            #expect(s.canUndo)
+
+            // Second undo reverses the preceding answer and rolls stats back to 0.
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+            #expect(undos.count == 2)
+            #expect(s.sessionStats.reviewed == 0)
+            #expect(s.sessionStats.correct == 0)
+        }
+    }
+
+    @Test func undoBeyondLocalHistoryUsesBackendUndoStatus() async throws {
+        let c1 = stubCard(1, note: 100)
+        let gathers = Tally()
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var remaining = 1
+            var step: UInt32 = 5
+            func undo() {
+                lock.lock(); defer { lock.unlock() }
+                remaining = max(0, remaining - 1)
+                step += 1
+            }
+            func status() -> UndoStatus {
+                lock.lock(); defer { lock.unlock() }
+                return UndoStatus(
+                    undo: remaining > 0 ? "Answer Card" : "",
+                    redo: remaining == 0 ? "Answer Card" : "",
+                    lastStep: step
+                )
+            }
+        }
+        let backend = Counter()
+
+        try await withDependencies { deps in
+            stubReviewClients(&deps, gathers: gathers) { _ in stubQueue([c1], new: 1) }
+            deps.collectionService.undoLast = { backend.undo() }
+            deps.collectionService.getUndoStatus = { backend.status() }
+        } operation: {
+            let s = ReviewSession(deckId: DeckID(1))
+            s.start()
+            try await pollUntil { !s.isAdvancing }
+
+            #expect(s.canUndoAny)
+            #expect(!s.canUndo)
+            #expect(s.undoLabel == "Answer Card")
+
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+
+            #expect(s.sessionStats.reviewed == 0)
+            #expect(!s.canUndoAny)
+            #expect(s.canRedo)
+        }
+    }
+
+    @Test func undoStepMismatchProtectsAnswerStats() async throws {
+        let c1 = stubCard(1, note: 100)
+        let gathers = Tally()
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            var currentStep: UInt32 = 0
+            func bump(_ value: UInt32) { lock.lock(); currentStep = value; lock.unlock() }
+            func status() -> UndoStatus {
+                lock.lock(); defer { lock.unlock() }
+                return UndoStatus(undo: "Flag", redo: "", lastStep: currentStep)
+            }
+        }
+        let state = State()
+
+        try await withDependencies { deps in
+            stubReviewClients(&deps, gathers: gathers) { _ in stubQueue([c1], new: 1) }
+            deps.schedulerService.answerReviewCard = { _, _, _, _ in state.bump(10) }
+            deps.collectionService.undoLast = {}
+            deps.collectionService.getUndoStatus = { state.status() }
+        } operation: {
+            let s = ReviewSession(deckId: DeckID(1))
+            s.start()
+            try await pollUntil { !s.isAdvancing }
+
+            s.answer(rating: .good)
+            try await pollUntil { !s.isAdvancing }
+            #expect(s.sessionStats.reviewed == 1)
+
+            // Simulate an untracked collection op landing before undo.
+            state.bump(11)
+            s.undoAny()
+            try await pollUntil { !s.isAdvancing }
+
+            #expect(s.sessionStats.reviewed == 1, "untracked top op must not decrement answer stats")
+            #expect(s.canUndo)
+        }
+    }
+
     // MARK: - Prefetch
 
     /// The card *after* the current one is rendered while the user reads, so
@@ -866,6 +1111,7 @@ import AnkiServices
 
         try await withDependencies {
             $0.decksService.setCurrentDeck = { _ in }
+            $0.collectionService.getUndoStatus = { UndoStatus() }
             $0.schedulerService.getQueuedCards = { _ in
                 QueuedCardsResult(cards: [card1, card2], newCount: 2, learningCount: 0, reviewCount: 0)
             }
@@ -922,6 +1168,7 @@ private func stubReviewClients(
 ) {
     values.decksService.setCurrentDeck = { _ in }
     values.decksService.getCurrentDeck = { DeckInfo(id: DeckID(1), name: "Deck") }
+    values.collectionService.getUndoStatus = { UndoStatus() }
     values.schedulerService.getQueuedCards = { _ in
         gathers.bump()
         return try queue(gathers.count)

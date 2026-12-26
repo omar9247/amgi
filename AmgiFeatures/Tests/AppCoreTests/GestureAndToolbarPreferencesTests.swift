@@ -72,4 +72,14 @@ import Testing
         let config = ReviewToolbarPreferences.decode(second)
         #expect(config.barTools.filter { $0 == .whiteboard }.count == 1)
     }
+
+    @Test func redoToolAndShortcutActionRoundTrip() {
+        let raw = ReviewToolbarPreferences.promotingToBar(.redo, in: "")
+        let config = ReviewToolbarPreferences.decode(raw)
+        #expect(config.barTools.contains(.redo))
+        #expect(ReviewToolbarTool.redo.defaultPlacement == .menu)
+
+        let updatedGestures = GesturePreferences.setting(.redo, for: .threeFingerTap, in: "")
+        #expect(GesturePreferences.action(for: .threeFingerTap, in: updatedGestures) == .redo)
+    }
 }

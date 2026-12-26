@@ -31,6 +31,32 @@ import AnkiKit
         }
     }
 
+    @Test func undoAndRedo_roundTripThroughBackendStatus() throws {
+        try withScratchCollection("collection-undo-redo") { backend, _ in
+            let names = try backend.invoke(.notetypeNames)
+            let basic = try #require(names.first { $0.name == "Basic" })
+            var template = try backend.invoke(.newNote(notetypeId: basic.id))
+            template.fields[0] = "redo me"
+            template.fields[1] = "back"
+            try backend.invoke(.addNote(template: template, deckId: DeckID(1)))
+
+            let afterAdd = try backend.invoke(.undoStatus)
+            #expect(afterAdd.canUndo)
+            #expect(!afterAdd.canRedo)
+
+            try backend.invoke(.undoLastAction)
+            let afterUndo = try backend.invoke(.undoStatus)
+            #expect(afterUndo.canRedo)
+            #expect(try backend.invoke(.searchNoteIds(query: "\"redo me\"")).isEmpty)
+
+            try backend.invoke(.redoLastAction)
+            let afterRedo = try backend.invoke(.undoStatus)
+            #expect(afterRedo.canUndo)
+            #expect(!afterRedo.canRedo)
+            #expect(try backend.invoke(.searchNoteIds(query: "\"redo me\"")).count == 1)
+        }
+    }
+
     @Test func checkDatabase_reportsACleanCollection() throws {
         try withScratchCollection("collection-check") { backend, _ in
             let problems = try backend.invoke(.checkDatabase)

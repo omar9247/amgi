@@ -2,7 +2,7 @@
 <html class="__AMGI_HTML_CLASS__" data-bs-theme="__AMGI_COLOR_SCHEME__">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, user-scalable=yes">
 __AMGI_BASE_TAG__
 <style>
     :root {
@@ -147,6 +147,7 @@ function amgiCardState() { return window.__amgiCardState || {}; }
 function amgiAutoplayEnabled() { return !!(amgiCardState().autoplayEnabled); }
 function amgiIsAnswerSide() { return !!(amgiCardState().isAnswerSide); }
 function amgiLookupPopupEnabled() { return !!(amgiCardState().lookupPopupEnabled); }
+function amgiImageZoomEnabled() { return amgiCardState().imageZoomEnabled !== false; }
 function amgiReplayModeValue() { return amgiCardState().replayMode || 'question'; }
 function amgiPrefetchHTMLValue() { return amgiCardState().prefetchHTML || ''; }
 
@@ -170,7 +171,7 @@ function amgiCardLookupPayloadAt(x, y, scanLength) {
     if (selection && selection.toString().length > 0) return null;
     var target = document.elementFromPoint(x, y);
     if (!target) return null;
-    if (target.closest('a, button, input, textarea, select, option, [contenteditable], .replay-button, .replay-btn, .sound-btn, #image-occlusion-canvas')) {
+    if (target.closest('a, button, input, textarea, select, option, [contenteditable], .replay-button, .replay-btn, .sound-btn, #image-occlusion-canvas, img')) {
         return null;
     }
     return window.amgiLookup.payloadAt(x, y, scanLength);
@@ -182,6 +183,35 @@ document.addEventListener('click', function(event) {
     var payload = amgiCardLookupPayloadAt(event.clientX, event.clientY, state.dictionaryScanLength);
     if (!payload) return;
     try { window.webkit.messageHandlers.amgiLookupText.postMessage(payload); } catch(e) {}
+}, false);
+
+// ===== Image viewer (tap → amgiOpenImage) =====
+function amgiImagePayloadForTarget(target) {
+    if (!amgiImageZoomEnabled() || !target || !target.closest) return null;
+    var selection = window.getSelection();
+    if (selection && selection.toString().length > 0) return null;
+    var img = target.closest('img');
+    if (!img) return null;
+    if (img.classList.contains('amgi-inline-icon')) return null;
+    if (img.closest('a[href], button, input, textarea, select, option, [contenteditable], .replay-button, .replay-btn, .sound-btn, #image-occlusion-container')) {
+        return null;
+    }
+    if (!img.complete || img.naturalWidth === 0) return null;
+    var rect = img.getBoundingClientRect();
+    if (rect.width < 24 && rect.height < 24) return null;
+    var src = img.currentSrc || img.getAttribute('src') || '';
+    if (!src) return null;
+    return { src: src, alt: img.getAttribute('alt') || '' };
+}
+
+document.addEventListener('click', function(event) {
+    var state = amgiCardState();
+    if (state.renderedAt && Date.now() - state.renderedAt < 300) return;
+    var payload = amgiImagePayloadForTarget(event.target);
+    if (!payload) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try { window.webkit.messageHandlers.amgiOpenImage.postMessage(payload); } catch(e) {}
 }, false);
 
 function amgiSetCardCSS(cssText) {
@@ -1141,7 +1171,7 @@ function amgiQueueAction(action) {
 }
 
 // ── Public API called from Swift via evaluateJavaScript ───────────────
-function _showQuestion(html, prefetchHTML, bodyclass, autoplay, replayMode, alignTop, bodyPaddingBottom, cardPaddingBottom, lookupPopupEnabled, dictionaryScanLength) {
+function _showQuestion(html, prefetchHTML, bodyclass, autoplay, replayMode, alignTop, bodyPaddingBottom, cardPaddingBottom, lookupPopupEnabled, dictionaryScanLength, imageZoomEnabled) {
     amgiQueueAction(function() {
         return amgiUpdateQA(
             html,
@@ -1149,6 +1179,7 @@ function _showQuestion(html, prefetchHTML, bodyclass, autoplay, replayMode, alig
                 isAnswerSide: false,
                 lookupPopupEnabled: !!lookupPopupEnabled,
                 dictionaryScanLength: dictionaryScanLength ?? 16,
+                imageZoomEnabled: imageZoomEnabled !== false,
                 bodyClass: bodyclass,
                 autoplayEnabled: !!autoplay,
                 replayMode: replayMode || 'question',
@@ -1184,7 +1215,7 @@ function _showQuestion(html, prefetchHTML, bodyclass, autoplay, replayMode, alig
     });
 }
 
-function _showAnswer(html, bodyclass, autoplay, replayMode, alignTop, bodyPaddingBottom, cardPaddingBottom, lookupPopupEnabled, dictionaryScanLength) {
+function _showAnswer(html, bodyclass, autoplay, replayMode, alignTop, bodyPaddingBottom, cardPaddingBottom, lookupPopupEnabled, dictionaryScanLength, imageZoomEnabled) {
     amgiQueueAction(function() {
         return amgiUpdateQA(
             html,
@@ -1192,6 +1223,7 @@ function _showAnswer(html, bodyclass, autoplay, replayMode, alignTop, bodyPaddin
                 isAnswerSide: true,
                 lookupPopupEnabled: !!lookupPopupEnabled,
                 dictionaryScanLength: dictionaryScanLength ?? 16,
+                imageZoomEnabled: imageZoomEnabled !== false,
                 bodyClass: bodyclass,
                 autoplayEnabled: !!autoplay,
                 replayMode: replayMode || 'answerOnly',

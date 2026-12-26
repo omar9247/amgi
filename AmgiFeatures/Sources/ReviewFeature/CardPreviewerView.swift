@@ -32,6 +32,9 @@ package struct CardPreviewerView: View {
     @Shared(.appStorage(ReviewPreferences.Keys.openLinksExternally))
     private var openLinksExternally: Bool = true
 
+    @Shared(.appStorage(ReviewPreferences.Keys.imageZoomEnabled))
+    private var imageZoomEnabled: Bool = true
+
     @Shared(.appStorage(ReviewPreferences.Keys.cardContentAlignment))
     private var cardContentAlignment: String = CardWebViewContentAlignment.center.rawValue
 
@@ -59,6 +62,7 @@ package struct CardPreviewerView: View {
     @State private var lookupHighlight = LookupHighlight()
     @State private var nativeAudioPlayer = NativeCardAudioPlayer()
     @State private var scrollController = CardScrollController()
+    @State private var zoomedImage: CardImageSource?
     @State private var gamepadToken: GameControllerManager.HandlerToken?
 
     @Shared(.appStorage(ShortcutPreferences.Keys.keyboardShortcutsEnabled))
@@ -173,6 +177,9 @@ package struct CardPreviewerView: View {
                         onDismiss: { destination = nil }
                     )
                 }
+            }
+            .fullScreenCover(item: $zoomedImage) { source in
+                CardImageViewerModal(source: source)
             }
             #if canImport(UIKit)
             .toolbarBackground(
@@ -295,7 +302,10 @@ package struct CardPreviewerView: View {
                 isAnswerSide: isBack,
                 mediaFolder: session.mediaFolder,
                 scrollRequestID: scrollController.requestID,
-                scrollDelta: scrollController.delta
+                scrollDelta: scrollController.delta,
+                onImageTap: imageZoomEnabled ? { url in
+                    zoomedImage = .local(url: url)
+                } : nil
             )
         case .html:
             CardWebView(
@@ -307,6 +317,7 @@ package struct CardPreviewerView: View {
                 replayRequestID: session.replayRequestID,
                 stopAudioRequestID: session.stopAudioRequestID,
                 openLinksExternally: openLinksExternally,
+                imageZoomEnabled: imageZoomEnabled,
                 lookupPopupEnabled: tapLookup,
                 dictionaryScanLength: dictionaryScanLength,
                 lookupHighlight: lookupHighlight,
@@ -320,7 +331,10 @@ package struct CardPreviewerView: View {
                 onLookupRequested: tapLookup ? { text, _, _ in
                     if let text, !text.isEmpty { destination = .lookup(text) }
                 } : nil,
-                onShowAnswerRequested: { session.revealAnswer() }
+                onShowAnswerRequested: { session.revealAnswer() },
+                onImageTap: imageZoomEnabled ? { source in
+                    zoomedImage = source
+                } : nil
             )
         }
     }
@@ -589,7 +603,7 @@ package struct CardPreviewerView: View {
             session.toggleAnswer()
         case .answerAgain, .undo:
             if session.canGoPrevious { session.goPrevious() }
-        case .answerGood, .answerEasy:
+        case .answerGood, .answerEasy, .redo:
             if session.canGoNext { session.goNext() }
         case .replayAudio:
             if session.isAudioPlaying {

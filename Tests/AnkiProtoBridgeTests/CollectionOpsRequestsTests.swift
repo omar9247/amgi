@@ -53,4 +53,28 @@ import SwiftProtobuf
         let envelope: Request<Bool> = .hasUndoableAction
         #expect(try envelope.decode(bytes) == false)
     }
+
+    @Test func redoLastAction_dispatches_with_empty_body() throws {
+        let envelope: Request<Void> = .redoLastAction
+        #expect(envelope.serviceId == 3)
+        #expect(envelope.methodId == 9)
+        #expect(try envelope.body.isEmpty)
+    }
+
+    @Test func undoStatus_decodes_undo_redo_and_last_step() throws {
+        var resp = Anki_Collection_UndoStatus()
+        resp.undo = "Answer Card"
+        resp.redo = "Flag"
+        resp.lastStep = 14
+        let bytes = try resp.serializedData()
+        let envelope: Request<UndoStatus> = .undoStatus
+        #expect(envelope.serviceId == 3)
+        #expect(envelope.methodId == 7)
+        #expect(try envelope.body.isEmpty)
+
+        let decoded = try envelope.decode(bytes)
+        #expect(decoded == UndoStatus(undo: "Answer Card", redo: "Flag", lastStep: 14))
+        #expect(decoded.canUndo == true)
+        #expect(decoded.canRedo == true)
+    }
 }

@@ -52,6 +52,7 @@ struct DispatchTableTests {
         Method(ServiceID.collection, CollectionOpsMethod.checkDatabase, "check_database"),
         Method(ServiceID.collection, CollectionOpsMethod.getUndoStatus, "get_undo_status"),
         Method(ServiceID.collection, CollectionOpsMethod.undo, "undo"),
+        Method(ServiceID.collection, CollectionOpsMethod.redo, "redo"),
         // backend_cards_service (5)
         Method(ServiceID.cards, CardsMethod.getCard, "get_card"),
         Method(ServiceID.cards, CardsMethod.removeCards, "remove_cards"),

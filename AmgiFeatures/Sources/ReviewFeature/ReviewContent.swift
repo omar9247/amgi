@@ -34,6 +34,7 @@ struct ReviewContent: View {
     let cardContentAlignment: String
     let tapLookup: Bool
     let showNextReviewTime: Bool
+    var imageZoomEnabled: Bool = true
     @Binding var destination: ReviewDestination?
     let onDismiss: () -> Void
 
@@ -106,6 +107,7 @@ struct ReviewContent: View {
                         cardContentAlignment: cardContentAlignment,
                         tapLookup: tapLookup,
                         showNextReviewTime: showNextReviewTime,
+                        imageZoomEnabled: imageZoomEnabled,
                         lookupHighlight: lookupHighlight,
                         shortcutsEnabled: keyboardActive,
                         whiteboard: whiteboard,
@@ -308,6 +310,7 @@ private struct ReviewHaptics: ViewModifier {
                     : .impact(weight: .light)
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: session.undoneCount)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: session.redoneCount)
             .sensoryFeedback(trigger: session.isFinished) { _, finished in
                 finished ? .success : nil
             }
@@ -377,8 +380,11 @@ private extension ReviewSession {
     /// took a card out of study, so the session re-queues. Flag and mark report
     /// `false` and leave the card in front of the user.
     func respondToCardAction(_ shouldAdvance: Bool) {
-        guard shouldAdvance else { return }
-        requeueAfterCardRemoval()
+        if shouldAdvance {
+            requeueAfterCardRemoval()
+        } else {
+            session.syncUndoStatus()
+        }
     }
 }
 
@@ -451,6 +457,16 @@ private struct ReviewPinnedToolbarCluster: View {
             ReviewPositionCounter(session: session)
         case .undo:
             ReviewUndoButton(session: session)
+        case .redo:
+            let canRedo = session.canRedo
+            barButton(
+                symbol: "arrow.uturn.forward",
+                label: session.redoLabel.isEmpty ? "Redo" : "Redo \(session.redoLabel)",
+                tint: palette.textPrimary,
+                disabled: !canRedo
+            ) {
+                onPerform(.redo)
+            }
         case .whiteboard:
             barButton(
                 symbol: whiteboard.isOpen ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle",
@@ -658,7 +674,7 @@ private struct ReviewUndoButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!canUndo)
-        .accessibilityLabel("Undo")
+        .accessibilityLabel(session.undoLabel.isEmpty ? "Undo" : "Undo \(session.undoLabel)")
     }
 }
 
@@ -682,6 +698,9 @@ private struct CardActionsMenu: View {
         let templateTarget = session.currentTemplateTarget
         let isAudioPlaying = session.isAudioPlaying
         let canUndo = session.canUndoAny
+        let canRedo = session.canRedo
+        let undoLabel = session.undoLabel
+        let redoLabel = session.redoLabel
         let hasStrokes = whiteboard.hasStrokes
         let isWhiteboardOpen = whiteboard.isOpen
         let currentFlag = cardActions.currentFlag
@@ -690,7 +709,7 @@ private struct CardActionsMenu: View {
         let isBuried = cardActions.isBuried
         let position = session.cardPosition
         let total = max(session.sessionTotal, 1)
-        let menuIdentity = "\(cardId?.rawValue ?? -1)-\(note?.id.rawValue ?? -1)-\(isAudioPlaying)-\(canUndo)-\(hasStrokes)-\(isWhiteboardOpen)-\(currentFlag)-\(isMarked)-\(isSuspended)-\(isBuried)-\(tools.map(\.rawValue).joined(separator: ","))"
+        let menuIdentity = "\(cardId?.rawValue ?? -1)-\(note?.id.rawValue ?? -1)-\(isAudioPlaying)-\(canUndo)-\(canRedo)-\(undoLabel)-\(redoLabel)-\(hasStrokes)-\(isWhiteboardOpen)-\(currentFlag)-\(isMarked)-\(isSuspended)-\(isBuried)-\(tools.map(\.rawValue).joined(separator: ","))"
 
         let includesFlag = tools.contains(.flag)
         let bodyTools = tools.filter { $0 != .flag && $0 != .deleteNote }
@@ -715,6 +734,9 @@ private struct CardActionsMenu: View {
                             templateTarget: templateTarget,
                             isAudioPlaying: isAudioPlaying,
                             canUndo: canUndo,
+                            canRedo: canRedo,
+                            undoLabel: undoLabel,
+                            redoLabel: redoLabel,
                             hasStrokes: hasStrokes,
                             isWhiteboardOpen: isWhiteboardOpen,
                             isMarked: isMarked,
@@ -757,6 +779,9 @@ private struct CardActionsMenu: View {
         templateTarget: ReviewSession.TemplateTarget?,
         isAudioPlaying: Bool,
         canUndo: Bool,
+        canRedo: Bool,
+        undoLabel: String,
+        redoLabel: String,
         hasStrokes: Bool,
         isWhiteboardOpen: Bool,
         isMarked: Bool,
@@ -770,9 +795,20 @@ private struct CardActionsMenu: View {
             Label("Card \(position) of \(total)", systemImage: "number")
         case .undo:
             Button { onPerform(.undo) } label: {
-                Label("Undo", systemImage: "arrow.uturn.backward")
+                Label(
+                    undoLabel.isEmpty ? "Undo" : "Undo \(undoLabel)",
+                    systemImage: "arrow.uturn.backward"
+                )
             }
             .disabled(!canUndo)
+        case .redo:
+            Button { onPerform(.redo) } label: {
+                Label(
+                    redoLabel.isEmpty ? "Redo" : "Redo \(redoLabel)",
+                    systemImage: "arrow.uturn.forward"
+                )
+            }
+            .disabled(!canRedo)
         case .whiteboard:
             Button { onPerform(.toggleWhiteboard) } label: {
                 Label(

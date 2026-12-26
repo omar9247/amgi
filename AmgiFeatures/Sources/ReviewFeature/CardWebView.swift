@@ -30,6 +30,7 @@ struct CardWebView {
     let replayMode: CardWebViewReplayMode
     let showInlineAudioReplayButtons: Bool
     let openLinksExternally: Bool
+    let imageZoomEnabled: Bool
     let lookupPopupEnabled: Bool
     let dictionaryScanLength: Int
     let lookupHighlight: LookupHighlight
@@ -42,6 +43,7 @@ struct CardWebView {
     let onCardBackgroundColorChange: ((Color, Bool) -> Void)?
     let onLookupRequested: ((String?, String?, CGPoint) -> Void)?
     let onShowAnswerRequested: (() -> Void)?
+    let onImageTap: ((CardImageSource) -> Void)?
 
     init(
         html: String,
@@ -54,6 +56,7 @@ struct CardWebView {
         replayMode: CardWebViewReplayMode = .question,
         showInlineAudioReplayButtons: Bool = true,
         openLinksExternally: Bool = true,
+        imageZoomEnabled: Bool = true,
         lookupPopupEnabled: Bool = false,
         dictionaryScanLength: Int = 16,
         lookupHighlight: LookupHighlight = LookupHighlight(),
@@ -65,7 +68,8 @@ struct CardWebView {
         onAudioStateChange: ((Bool) -> Void)? = nil,
         onCardBackgroundColorChange: ((Color, Bool) -> Void)? = nil,
         onLookupRequested: ((String?, String?, CGPoint) -> Void)? = nil,
-        onShowAnswerRequested: (() -> Void)? = nil
+        onShowAnswerRequested: (() -> Void)? = nil,
+        onImageTap: ((CardImageSource) -> Void)? = nil
     ) {
         self.html = html
         self.cardCSS = cardCSS
@@ -77,6 +81,7 @@ struct CardWebView {
         self.replayMode = replayMode
         self.showInlineAudioReplayButtons = showInlineAudioReplayButtons
         self.openLinksExternally = openLinksExternally
+        self.imageZoomEnabled = imageZoomEnabled
         self.lookupPopupEnabled = lookupPopupEnabled
         self.dictionaryScanLength = dictionaryScanLength
         self.lookupHighlight = lookupHighlight
@@ -89,6 +94,7 @@ struct CardWebView {
         self.onCardBackgroundColorChange = onCardBackgroundColorChange
         self.onLookupRequested = onLookupRequested
         self.onShowAnswerRequested = onShowAnswerRequested
+        self.onImageTap = onImageTap
     }
 
     func makeCoordinator() -> CardWebViewCoordinator {
@@ -96,7 +102,8 @@ struct CardWebView {
             onAudioStateChange: onAudioStateChange,
             onCardBackgroundColorChange: onCardBackgroundColorChange,
             onLookupRequested: onLookupRequested,
-            onShowAnswerRequested: onShowAnswerRequested
+            onShowAnswerRequested: onShowAnswerRequested,
+            onImageTap: onImageTap
         )
     }
 
@@ -117,6 +124,7 @@ struct CardWebView {
         config.userContentController.add(coordinator, name: "amgiCardTheme")
         config.userContentController.add(coordinator, name: "amgiLookupText")
         config.userContentController.add(coordinator, name: "amgiShowAnswer")
+        config.userContentController.add(coordinator, name: "amgiOpenImage")
 
         config.userContentController.addUserScript(WKUserScript(
             source: LookupExtractionScript.source,
@@ -133,6 +141,7 @@ struct CardWebView {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.bouncesZoom = true
         webView.navigationDelegate = coordinator
         return webView
     }
@@ -146,6 +155,7 @@ struct CardWebView {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "amgiCardTheme")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "amgiLookupText")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "amgiShowAnswer")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "amgiOpenImage")
         coordinator.stopTTS()
     }
 
@@ -164,15 +174,23 @@ struct CardWebView {
         let pageSignature = "\(isDarkMode)"
         // `bottomContentInset` joins the signature because it is now carried as
         // body padding in the show-card script rather than as a scroll inset.
-        let contentSignature = "\(autoplayEnabled)|\(isAnswerSide)|\(lookupPopupEnabled)|\(dictionaryScanLength)|\(replayMode.rawValue)|\(cardOrdinal)|\(alignTop)|\(showInlineAudioReplayButtons)|\(Int(bottomContentInset))|\(cardCSS.hashValue)|\(html.hashValue)|\(prefetchHTML?.hashValue ?? 0)"
+        let contentSignature = "\(autoplayEnabled)|\(isAnswerSide)|\(imageZoomEnabled)|\(lookupPopupEnabled)|\(dictionaryScanLength)|\(replayMode.rawValue)|\(cardOrdinal)|\(alignTop)|\(showInlineAudioReplayButtons)|\(Int(bottomContentInset))|\(cardCSS.hashValue)|\(html.hashValue)|\(prefetchHTML?.hashValue ?? 0)"
 
         // Bookkeeping that has to track every render, expensive or not.
         coordinator.openLinksExternally = openLinksExternally
+        coordinator.onImageTap = onImageTap
         coordinator.currentWebView = webView
         webView.overrideUserInterfaceStyle = isDarkMode ? .dark : .light
 
         let pageChanged = coordinator.lastPageSignature != pageSignature
         let contentChanged = coordinator.lastContentSignature != contentSignature
+        let htmlHash = html.hashValue
+        let isNewCard = pageChanged || (!isAnswerSide && (coordinator.lastCardHTMLHash != htmlHash || coordinator.lastIsAnswerSide))
+        coordinator.lastCardHTMLHash = htmlHash
+        coordinator.lastIsAnswerSide = isAnswerSide
+        if isNewCard && webView.scrollView.zoomScale != 1 {
+            webView.scrollView.setZoomScale(1, animated: false)
+        }
 
         if pageChanged || contentChanged {
             // Convert Anki [sound:filename.mp3] tags to <audio> HTML elements.
@@ -201,6 +219,7 @@ struct CardWebView {
                 isAnswerSide: isAnswerSide,
                 lookupPopupEnabled: lookupPopupEnabled,
                 dictionaryScanLength: dictionaryScanLength,
+                imageZoomEnabled: imageZoomEnabled,
                 bodyClass: bodyClass,
                 autoplayEnabled: autoplayEnabled,
                 replayMode: replayMode.rawValue,

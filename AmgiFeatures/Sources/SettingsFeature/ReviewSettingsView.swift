@@ -16,6 +16,9 @@ struct ReviewSettingsView: View {
     @Shared(.appStorage(ReviewPreferences.Keys.openLinksExternally))
     private var openLinksExternally: Bool = true
 
+    @Shared(.appStorage(ReviewPreferences.Keys.imageZoomEnabled))
+    private var imageZoomEnabled: Bool = true
+
     @Shared(.appStorage(ReviewPreferences.Keys.cardContentAlignment))
     private var cardContentAlignment: String = CardWebViewContentAlignment.center.rawValue
 
@@ -59,6 +62,13 @@ struct ReviewSettingsView: View {
                     isOn: Binding($openLinksExternally)
                 )
                 SettingsSeparator()
+                SettingsToggleRow(
+                    title: "Tap images to zoom",
+                    systemImage: "arrow.up.left.and.arrow.down.right",
+                    tone: .info,
+                    isOn: Binding($imageZoomEnabled)
+                )
+                SettingsSeparator()
                 SettingsPickerRow(
                     title: "Content alignment",
                     systemImage: "arrow.up.and.down.text.horizontal",
@@ -69,6 +79,7 @@ struct ReviewSettingsView: View {
                     Text("Top").tag(CardWebViewContentAlignment.top.rawValue)
                 }
             }
+            SettingsFootnote("Pinch directly on cards to zoom, or tap any photo to inspect it full screen. Image occlusion cards support pinch-to-zoom while keeping masks intact.")
         }
     }
 

@@ -74,6 +74,7 @@ struct ReviewKeyboardAndGamepadShortcuts: ViewModifier {
             shortcutButton("Show Answer / Good (Return)", key: .return) { perform(.showAnswerOrGood) }
             shortcutButton("Undo", key: "z") { perform(.undo) }
             shortcutButton("Undo (⌘Z)", key: "z", modifiers: .command) { perform(.undo) }
+            shortcutButton("Redo (⇧⌘Z)", key: "z", modifiers: [.command, .shift]) { perform(.redo) }
             shortcutButton("Replay Audio", key: "r") { perform(.replayAudio) }
             shortcutButton("Edit Note", key: "e") { perform(.editNote) }
             shortcutButton("Mark Note", key: "*") { perform(.toggleMark) }

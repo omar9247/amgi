@@ -34,6 +34,7 @@ struct ReviewCardArea: View {
     let cardContentAlignment: String
     let tapLookup: Bool
     let showNextReviewTime: Bool
+    var imageZoomEnabled: Bool = true
     let lookupHighlight: LookupHighlight
     let shortcutsEnabled: Bool
     let whiteboard: WhiteboardState
@@ -50,6 +51,7 @@ struct ReviewCardArea: View {
     private var dictionaryScanLength: Int = 16
     @State private var showRenderModeSheet = false
     @State private var nativeAudioPlayer = NativeCardAudioPlayer()
+    @State private var zoomedImage: CardImageSource?
 
     private var mediaFolder: URL? { session.mediaFolder }
 
@@ -118,6 +120,9 @@ struct ReviewCardArea: View {
             }
             .onDisappear { nativeAudioPlayer.stop() }
             .sheet(isPresented: $showRenderModeSheet) { renderModeSheet }
+            .fullScreenCover(item: $zoomedImage) { source in
+                CardImageViewerModal(source: source)
+            }
 
             Spacer()
 
@@ -200,7 +205,10 @@ struct ReviewCardArea: View {
                 isAnswerSide: isBack,
                 mediaFolder: mediaFolder,
                 scrollRequestID: scrollController.requestID,
-                scrollDelta: scrollController.delta
+                scrollDelta: scrollController.delta,
+                onImageTap: imageZoomEnabled ? { url in
+                    zoomedImage = .local(url: url)
+                } : nil
             )
         case .html:
             VStack(spacing: 0) {
@@ -212,6 +220,7 @@ struct ReviewCardArea: View {
                     replayRequestID: session.replayRequestID,
                     stopAudioRequestID: session.stopAudioRequestID,
                     openLinksExternally: openLinksExternally,
+                    imageZoomEnabled: imageZoomEnabled,
                     lookupPopupEnabled: tapLookup && !session.requiresTypedAnswerInput,
                     dictionaryScanLength: dictionaryScanLength,
                     lookupHighlight: lookupHighlight,
@@ -227,7 +236,10 @@ struct ReviewCardArea: View {
                     onLookupRequested: tapLookup && !session.requiresTypedAnswerInput ? { text, _, _ in
                         if let text, !text.isEmpty { lookupQuery = text }
                     } : nil,
-                    onShowAnswerRequested: { session.revealAnswer() }
+                    onShowAnswerRequested: { session.revealAnswer() },
+                    onImageTap: imageZoomEnabled ? { source in
+                        zoomedImage = source
+                    } : nil
                 )
             }
         }

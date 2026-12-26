@@ -36,6 +36,7 @@ public enum ReviewToolbarPlacement: String, CaseIterable, Identifiable, Codable,
 public enum ReviewToolbarTool: String, CaseIterable, Identifiable, Codable, Sendable {
     case positionCounter
     case undo
+    case redo
     case whiteboard
     case flag
     case mark
@@ -59,6 +60,7 @@ public enum ReviewToolbarTool: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .positionCounter: "Card Counter"
         case .undo: "Undo"
+        case .redo: "Redo"
         case .whiteboard: "Whiteboard"
         case .flag: "Flag"
         case .mark: "Mark Note"
@@ -82,6 +84,7 @@ public enum ReviewToolbarTool: String, CaseIterable, Identifiable, Codable, Send
         switch self {
         case .positionCounter: "number"
         case .undo: "arrow.uturn.backward"
+        case .redo: "arrow.uturn.forward"
         case .whiteboard: "pencil.tip.crop.circle"
         case .flag: "flag"
         case .mark: "star"

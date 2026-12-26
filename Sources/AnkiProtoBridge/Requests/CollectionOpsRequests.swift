@@ -7,7 +7,7 @@
 
 import Foundation
 public import AnkiBackend
-import AnkiKit
+public import AnkiKit
 import AnkiProto
 import SwiftProtobuf
 
@@ -25,7 +25,7 @@ extension Request where Response == [String] {
     }
 }
 
-// MARK: - undo / hasUndoableAction
+// MARK: - undo / redo / undoStatus
 
 extension Request where Response == Void {
     /// Undoes the last user-visible operation. No-op if the undo stack
@@ -35,6 +35,15 @@ extension Request where Response == Void {
         .empty(
             serviceId: ServiceID.collection,
             methodId: CollectionOpsMethod.undo,
+            decode: { _ in () }
+        )
+    }
+
+    /// Redoes the last undone operation on the backend's redo stack.
+    public static var redoLastAction: Self {
+        .empty(
+            serviceId: ServiceID.collection,
+            methodId: CollectionOpsMethod.redo,
             decode: { _ in () }
         )
     }
@@ -50,6 +59,24 @@ extension Request where Response == Bool {
             decode: { bytes in
                 let proto = try Anki_Collection_UndoStatus(serializedBytes: bytes)
                 return !proto.undo.isEmpty
+            }
+        )
+    }
+}
+
+extension Request where Response == UndoStatus {
+    /// Returns the full undo/redo stack status (action labels and step counter).
+    public static var undoStatus: Self {
+        .empty(
+            serviceId: ServiceID.collection,
+            methodId: CollectionOpsMethod.getUndoStatus,
+            decode: { bytes in
+                let proto = try Anki_Collection_UndoStatus(serializedBytes: bytes)
+                return UndoStatus(
+                    undo: proto.undo,
+                    redo: proto.redo,
+                    lastStep: proto.lastStep
+                )
             }
         )
     }

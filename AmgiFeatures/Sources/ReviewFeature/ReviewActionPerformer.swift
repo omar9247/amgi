@@ -64,6 +64,10 @@ enum ReviewActionPerformer {
             if session.canUndoAny {
                 session.undoAny()
             }
+        case .redo:
+            if session.canRedo {
+                session.redo()
+            }
         case .replayAudio:
             if session.isAudioPlaying {
                 session.bumpStopAudioRequest()
@@ -80,7 +84,11 @@ enum ReviewActionPerformer {
             present { destination.wrappedValue = .lookup("") }
         case .toggleMark:
             if let noteId = session.currentNote?.id {
-                Task { _ = await cardActions.toggleMarked(noteId) }
+                Task {
+                    if await cardActions.toggleMarked(noteId) != nil {
+                        session.syncUndoStatus()
+                    }
+                }
             }
         case .buryCard:
             if let cardId = session.currentCardId {
@@ -135,10 +143,18 @@ enum ReviewActionPerformer {
         case .flagRed, .flagOrange, .flagGreen, .flagBlue, .flagPink, .flagCyan, .flagPurple:
             guard let cardId = session.currentCardId, let flagVal = action.flagValue else { return }
             let next: UInt32 = cardActions.currentFlag == flagVal ? 0 : flagVal
-            Task { _ = await cardActions.flag(cardId, next) }
+            Task {
+                if await cardActions.flag(cardId, next) != nil {
+                    session.syncUndoStatus()
+                }
+            }
         case .clearFlag:
             guard let cardId = session.currentCardId else { return }
-            Task { _ = await cardActions.flag(cardId, 0) }
+            Task {
+                if await cardActions.flag(cardId, 0) != nil {
+                    session.syncUndoStatus()
+                }
+            }
         case .toggleWhiteboard:
             whiteboard.toggleOpen()
         case .clearWhiteboard:
