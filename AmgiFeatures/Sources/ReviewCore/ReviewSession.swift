@@ -80,7 +80,7 @@ public final class ReviewSession {
     /// What the last re-queue may tell the user, or nil when it may say nothing.
     public private(set) var studyNotice: StudyNotice?
 
-    private enum ReviewHistoryEntry: Equatable, Sendable {
+    fileprivate enum ReviewHistoryEntry: Equatable, Sendable {
         case answer(rating: Rating, timeSpentMs: Int)
         case cardAction
     }
