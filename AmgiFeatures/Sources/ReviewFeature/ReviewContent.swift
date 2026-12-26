@@ -383,7 +383,7 @@ private extension ReviewSession {
         if shouldAdvance {
             requeueAfterCardRemoval()
         } else {
-            session.syncUndoStatus()
+            syncUndoStatus()
         }
     }
 }
